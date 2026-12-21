@@ -19,13 +19,18 @@ A desktop-first, local-browser prototype for collecting package mission details 
 - `npm run preview`
 
 ## How to use
-1. Upload one or more screenshots of the accepted package missions.
-2. OCR scans the screenshots and creates candidate location rows.
-3. Manually correct the mission name, pickup, delivery, and system fields. OCR cannot reliably infer the role of each location from arbitrary screenshots.
-4. Set your starting location.
-5. Select **Build best route**.
-6. Optionally enter relative travel costs for location pairs. The values are saved in this browser's local storage.
-7. Tick a mission's Done checkbox after its delivery is complete. Export the mission list as CSV when needed.
+1. Upload full-resolution screenshots of the Contracts page with one selected mission per screenshot.
+2. The scanner reads only the selected mission. It creates one row for each package by pairing **Deliver** and **Collect** objectives.
+3. Inspect the pickup and delivery fields; fill any blank fields where text was obscured. Click **Confirm pickup & delivery** on each OCR row.
+4. Set your starting location and select **Build best route**.
+5. Add relative travel costs for location pairs if available. Mark missions complete after delivery.
+
+## GitHub Desktop update
+1. Extract this ZIP into a temporary folder.
+2. In GitHub Desktop choose **Repository → Show in Explorer**.
+3. Copy the extracted project contents into that repository folder, replacing matching files; keep its existing `.git` folder.
+4. Return to GitHub Desktop; commit the changes and click **Push origin**.
+5. Check **Actions** on GitHub. The workflow deploys to `https://rabbiteatters.github.io/sc-router/`.
 
 ## Important accuracy notes
 - This MVP does not connect to Star Citizen, RSI, game telemetry, or a live Stanton/Nyx location database.
@@ -33,7 +38,7 @@ A desktop-first, local-browser prototype for collecting package mission details 
 - The optimiser uses a greedy nearest-next-stop heuristic with pickup-before-delivery precedence. It is not a globally optimal vehicle-routing solver.
 - Unspecified travel legs use a default cost of 100. Add your own travel-cost estimates to influence the route. Costs are symmetric in this version.
 - It does not yet model quantum travel restrictions, planetary approach/landing time, hangar delays, hostile areas, mission expiry, or package size.
-- Screenshot OCR is review-first: game UI scale, resolution, language, and image compression affect recognition.
+- OCR is tuned for 1920×1080 English Contracts screenshots matching the supplied layout. UI scaling, scrolling, blur and clipping may still produce incomplete rows; confirm every row.
 - Images are processed in the browser. No screenshot upload server is included.
 
 ## Project structure

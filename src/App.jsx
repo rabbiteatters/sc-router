@@ -1,6 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import { Upload, Route, Package, Trash2, Plus, Play, Download, RefreshCw, MapPin, CheckCircle2, AlertTriangle, Image as ImageIcon } from 'lucide-react';
 import { createWorker } from 'tesseract.js';
+import {cropForOcr, parseContract} from './scan.js';
 
 const clean = s => (s || '').replace(/\s+/g,' ').trim();
 const id = () => crypto.randomUUID();
@@ -57,28 +58,36 @@ function App(){
     if(!files?.length)return;
     setBusy(true);setNotice('');let worker;
     try{
-      worker=await createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')setProgress(`Reading screenshot ${Math.round(m.progress*100)}%`)}});
-      let extracted=[];
+      worker=await createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')setProgress(`Reading text ${Math.round(m.progress*100)}%`)}});
+      const candidates=[];let missed=0;
       for(const file of files){
-        const {data}=await worker.recognize(file);
-        const text=data.text||'';
-        // Heuristic extraction: capture lines likely to contain named locations. OCR is deliberately review-first.
-        const lines=text.split(/\n/).map(clean).filter(x=>x.length>3);
-        const locs=lines.filter(x=>/(Point|Station|Outpost|Facility|Mining|Research|Farm|Scrapyard|Array|Settlement|Distribution|Cave|Landing|Port|Hub|Shubin|HDMS|Rayari|Bajini|Baijini|Orison|New Babbage|Area18|Lorville)/i.test(x));
-        extracted.push({file:file.name,text,locs:[...new Set(locs)].slice(0,16)});
+        setProgress(`Scanning ${file.name}`);
+        const image=await createImageBitmap(file);
+        try{
+          const regions={};
+          for(const zone of ['title','details','objectives']){
+            const canvas=cropForOcr(image,zone);
+            const {data}=await worker.recognize(canvas,{}, {tessedit_pageseg_mode:zone==='title'?'7':'6'});
+            regions[zone]=data.text||'';
+          }
+          const parsed=parseContract(regions,file.name);
+          if(parsed.packages.length)candidates.push(...parsed.packages.map(m=>({...m,id:id()})));
+          else missed++;
+        }finally{image.close()}
       }
-      const candidates=extracted.flatMap((e,i)=>e.locs.map((loc,j)=>({id:id(),name:`OCR ${e.file} · ${j+1}`,pickup:loc,dropoff:'',system:'Stanton',done:false,source:e.file})));
-      if(candidates.length){setMissions(ms=>[...ms.filter(m=>!m.name.startsWith('OCR ')),...candidates]);setNotice(`Read ${files.length} screenshot(s). Found ${candidates.length} possible location lines. OCR is not guaranteed to identify pickup/drop-off correctly; edit each mission below.`)}
-      else setNotice('No likely location names found. Try a higher-resolution screenshot or add missions manually.');
+      if(candidates.length){
+        setMissions(ms=>[...ms,...candidates]);setRoute([]);
+        setNotice(`Added ${candidates.length} package rows from ${files.length} screenshot(s). Review pickup and delivery before routing.${missed?` ${missed} screenshot(s) had no readable delivery objective.`:''}`);
+      }else setNotice('No readable delivery objectives found. Use a full-resolution Contracts screenshot with the selected mission open, or add a mission manually.');
       setProgress('');
-    }catch(e){setNotice('OCR failed: '+e.message+'. Check your internet connection; the OCR language model is downloaded on first use.')}
+    }catch(e){setNotice('OCR failed: '+e.message+'. Check your internet connection; OCR downloads language data on first use.')}
     finally{if(worker)await worker.terminate();setBusy(false)}
   }
   function addMission(){
     if(!clean(draft.pickup)||!clean(draft.dropoff)){setNotice('Enter both pickup and delivery locations.');return}
     setMissions(ms=>[...ms,{...draft,id:id(),done:false}]);setDraft({name:'New package',pickup:'',dropoff:'',system:'Stanton'});setShowAdd(false);setRoute([]);
   }
-  function runRoute(){const r=optimise(missions,start);setRoute(r);setNotice(r.length?`Generated ${r.length} ordered stops. This is a greedy estimate, not a live in-game navigation calculation.`:'No pending pickup or delivery stops.')}
+  function runRoute(){if(missions.some(m=>!m.done && m.source && m.review)){setNotice('Review OCR rows and click Confirm for each package before routing.');return}const r=optimise(missions,start);setRoute(r);setNotice(r.length?`Generated ${r.length} ordered stops. This is a greedy estimate, not a live in-game navigation calculation.`:'No pending pickup or delivery stops.')}
   function saveCost(){
     if(!costFrom||!costTo||costFrom===costTo||!Number.isFinite(+costValue)||+costValue<0){setNotice('Choose two different locations and enter a non-negative cost.');return}
     const next={...costs,[[costFrom,costTo].sort().join('|||')]:+costValue};setCosts(next);localStorage.setItem('sc-route-costs',JSON.stringify(next));setNotice('Travel cost saved. Recalculate the route to apply it.');
@@ -95,12 +104,12 @@ function App(){
     <section className="panel upload">
       <div className="section-title"><div><span className="step">01</span><h2>Import mission screenshots</h2></div><span className="muted">PNG · JPG · WEBP</span></div>
       <label className="dropzone"><input type="file" accept="image/*" multiple onChange={e=>scan([...e.target.files])}/><ImageIcon size={28}/><strong>{busy?'Scanning screenshots…':'Drop screenshots here or browse'}</strong><span>{progress||'Multiple screenshots supported. OCR runs in your browser.'}</span></label>
-      <div className="notice"><AlertTriangle size={16}/><span>OCR extracts text only. It cannot reliably infer which location is the pickup versus delivery. Verify every row before building a route.</span></div>
+      <div className="notice"><AlertTriangle size={16}/><span>Scans the selected contract and pairs each Collect objective with its Deliver objective. Check every package row before building a route.</span></div>
     </section>
     <section className="panel">
       <div className="section-title"><div><span className="step">02</span><h2>Mission list</h2></div><div className="actions"><select value={systemFilter} onChange={e=>setSystemFilter(e.target.value)}>{systems.map(s=><option key={s}>{s}</option>)}</select><button onClick={()=>setShowAdd(!showAdd)}><Plus size={16}/> Add mission</button></div></div>
       {showAdd&&<div className="add-grid"><input placeholder="Mission name" value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/><input placeholder="Pickup location" value={draft.pickup} onChange={e=>setDraft({...draft,pickup:e.target.value})}/><input placeholder="Delivery location" value={draft.dropoff} onChange={e=>setDraft({...draft,dropoff:e.target.value})}/><input placeholder="System" value={draft.system} onChange={e=>setDraft({...draft,system:e.target.value})}/><button onClick={addMission}>Save mission</button></div>}
-      <div className="table-wrap"><table><thead><tr><th>MISSION</th><th>PICKUP</th><th>DELIVERY</th><th>SYSTEM</th><th>DONE</th><th></th></tr></thead><tbody>{visible.map(m=><tr key={m.id}><td><input value={m.name} onChange={e=>update(m.id,'name',e.target.value)}/>{m.source&&<small>OCR: {m.source}</small>}</td><td><input value={m.pickup} placeholder="Pickup" onChange={e=>update(m.id,'pickup',e.target.value)}/></td><td><input value={m.dropoff} placeholder="Delivery" onChange={e=>update(m.id,'dropoff',e.target.value)}/></td><td><input className="system" value={m.system} onChange={e=>update(m.id,'system',e.target.value)}/></td><td><input type="checkbox" checked={m.done} onChange={e=>update(m.id,'done',e.target.checked)}/></td><td><button className="icon-btn" title="Delete mission" onClick={()=>{setMissions(ms=>ms.filter(x=>x.id!==m.id));setRoute([])}}><Trash2 size={16}/></button></td></tr>)}</tbody></table>{!visible.length&&<p className="empty">No missions in this filter.</p>}</div>
+      <div className="table-wrap"><table><thead><tr><th>MISSION</th><th>PICKUP</th><th>DELIVERY</th><th>SYSTEM</th><th>DONE</th><th></th></tr></thead><tbody>{visible.map(m=><tr key={m.id}><td><input value={m.name} onChange={e=>update(m.id,'name',e.target.value)}/>{m.source&&<small>OCR: {m.source}{m.review?' · Check this row':''}</small>}{m.review&&<button className="review-btn" onClick={()=>{if(m.pickup&&m.dropoff)update(m.id,'review',false);else setNotice('Enter both locations before confirming.')}}>Confirm pickup & delivery</button>}</td><td><input value={m.pickup} placeholder="Pickup" onChange={e=>update(m.id,'pickup',e.target.value)}/></td><td><input value={m.dropoff} placeholder="Delivery" onChange={e=>update(m.id,'dropoff',e.target.value)}/></td><td><input className="system" value={m.system} onChange={e=>update(m.id,'system',e.target.value)}/></td><td><input type="checkbox" checked={m.done} onChange={e=>update(m.id,'done',e.target.checked)}/></td><td><button className="icon-btn" title="Delete mission" onClick={()=>{setMissions(ms=>ms.filter(x=>x.id!==m.id));setRoute([])}}><Trash2 size={16}/></button></td></tr>)}</tbody></table>{!visible.length&&<p className="empty">No missions in this filter.</p>}</div>
     </section>
     <section className="panel">
       <div className="section-title"><div><span className="step">03</span><h2>Optimise all missions</h2></div><span className="muted">Pickup must happen before delivery</span></div>
