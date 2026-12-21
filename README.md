@@ -20,8 +20,8 @@ A desktop-first, local-browser prototype for collecting package mission details 
 
 ## How to use
 1. Upload full-resolution screenshots of the Contracts page with one selected mission per screenshot.
-2. The scanner reads only the selected mission. It creates one row for each package by pairing **Deliver** and **Collect** objectives.
-3. Inspect the pickup and delivery fields; fill any blank fields where text was obscured. Click **Confirm pickup & delivery** on each OCR row.
+2. The scanner reads only the selected mission. It creates one row for each package by pairing **Deliver** and **Collect** objectives. You can also paste contract text.
+3. In the review panel, compare each row with the screenshot, edit uncertain fields, and inspect the OCR text if needed. Click **Import these packages** when correct.
 4. Set your starting location and select **Build best route**.
 5. Add relative travel costs for location pairs if available. Mark missions complete after delivery.
 

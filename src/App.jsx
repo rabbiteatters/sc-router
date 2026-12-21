@@ -45,6 +45,9 @@ function App(){
   const [start,setStart]=useState('Baijini Point');
   const [busy,setBusy]=useState(false),[progress,setProgress]=useState(''),[notice,setNotice]=useState('Upload screenshots to extract mission text. Review OCR results before optimising.');
   const [route,setRoute]=useState([]);
+  const [scans,setScans]=useState([]);
+  const [scanIndex,setScanIndex]=useState(0);
+  const [pasteText,setPasteText]=useState('');
   const [showAdd,setShowAdd]=useState(false);
   const [draft,setDraft]=useState({name:'New package',pickup:'',dropoff:'',system:'Stanton'});
   const [costs,setCosts]=useState(()=>JSON.parse(localStorage.getItem('sc-route-costs')||'{}'));
@@ -59,7 +62,7 @@ function App(){
     setBusy(true);setNotice('');let worker;
     try{
       worker=await createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')setProgress(`Reading text ${Math.round(m.progress*100)}%`)}});
-      const candidates=[];let missed=0;
+      const results=[];
       for(const file of files){
         setProgress(`Scanning ${file.name}`);
         const image=await createImageBitmap(file);
@@ -67,21 +70,35 @@ function App(){
           const regions={};
           for(const zone of ['title','details','objectives']){
             const canvas=cropForOcr(image,zone);
-            const {data}=await worker.recognize(canvas,{}, {tessedit_pageseg_mode:zone==='title'?'7':'6'});
+            await worker.setParameters({tessedit_pageseg_mode:zone==='title'?'7':'6'});
+            const {data}=await worker.recognize(canvas);
             regions[zone]=data.text||'';
           }
           const parsed=parseContract(regions,file.name);
-          if(parsed.packages.length)candidates.push(...parsed.packages.map(m=>({...m,id:id()})));
-          else missed++;
+          results.push({...parsed,source:file.name,image:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)}),packages:parsed.packages.map(m=>({...m,id:id()}))});
         }finally{image.close()}
       }
-      if(candidates.length){
-        setMissions(ms=>[...ms,...candidates]);setRoute([]);
-        setNotice(`Added ${candidates.length} package rows from ${files.length} screenshot(s). Review pickup and delivery before routing.${missed?` ${missed} screenshot(s) had no readable delivery objective.`:''}`);
-      }else setNotice('No readable delivery objectives found. Use a full-resolution Contracts screenshot with the selected mission open, or add a mission manually.');
+      setScans(results);setScanIndex(0);
+      setNotice(`Scanned ${results.length} screenshot(s). Review each package and import when ready.`);
       setProgress('');
     }catch(e){setNotice('OCR failed: '+e.message+'. Check your internet connection; OCR downloads language data on first use.')}
     finally{if(worker)await worker.terminate();setBusy(false)}
+  }
+  function pasteContract(){
+    if(!pasteText.trim()){setNotice('Paste contract text first.');return}
+    const marker=pasteText.search(/PRIMARY OBJECTIVES?/i);
+    const parsed=parseContract({title:pasteText.slice(0,marker<0?180:marker),details:marker<0?pasteText:pasteText.slice(0,marker),objectives:marker<0?pasteText:pasteText.slice(marker)},'Pasted text');
+    setScans([{...parsed,source:'Pasted text',image:null,packages:parsed.packages.map(m=>({...m,id:id()}))}]);setScanIndex(0);
+    setNotice(parsed.packages.length?`Found ${parsed.packages.length} package(s). Review and import below.`:'No delivery and collection pair found. Include the Primary Objectives text.');
+  }
+  function changeScanPackage(packageIndex,field,value){setScans(current=>current.map((scan,i)=>i===scanIndex?{...scan,packages:scan.packages.map((m,j)=>j===packageIndex?{...m,[field]:value}:m)}:scan))}
+  function importScan(){
+    const scan=scans[scanIndex];if(!scan)return;
+    if(!scan.packages.length){setNotice('No packages found; correct the pasted text or scan another screenshot.');return}
+    if(scan.packages.some(m=>!clean(m.pickup)||!clean(m.dropoff))){setNotice('Fill every pickup and delivery field before importing.');return}
+    setMissions(ms=>[...ms,...scan.packages.map(m=>({...m,review:false}))]);setRoute([]);
+    const next=scans.filter((_,i)=>i!==scanIndex);setScans(next);setScanIndex(i=>Math.min(i,Math.max(0,next.length-1)));
+    setNotice(`Imported ${scan.packages.length} packages from ${scan.source}.`);
   }
   function addMission(){
     if(!clean(draft.pickup)||!clean(draft.dropoff)){setNotice('Enter both pickup and delivery locations.');return}
@@ -104,6 +121,8 @@ function App(){
     <section className="panel upload">
       <div className="section-title"><div><span className="step">01</span><h2>Import mission screenshots</h2></div><span className="muted">PNG · JPG · WEBP</span></div>
       <label className="dropzone"><input type="file" accept="image/*" multiple onChange={e=>scan([...e.target.files])}/><ImageIcon size={28}/><strong>{busy?'Scanning screenshots…':'Drop screenshots here or browse'}</strong><span>{progress||'Multiple screenshots supported. OCR runs in your browser.'}</span></label>
+      <div className="paste-area"><label htmlFor="contract-text">Or paste contract text</label><textarea id="contract-text" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder="Paste title, details and Primary Objectives..." rows={3}/><button onClick={pasteContract}>Read pasted text</button></div>
+      {scans.length>0&&<div className="ocr-review"><div className="review-head"><strong>Review scan {scanIndex+1} of {scans.length}: {scans[scanIndex].source}</strong><div><button onClick={()=>setScanIndex(Math.max(0,scanIndex-1))} disabled={scanIndex===0}>Previous</button><button onClick={()=>setScanIndex(Math.min(scans.length-1,scanIndex+1))} disabled={scanIndex===scans.length-1}>Next</button></div></div><div className="review-layout">{scans[scanIndex].image&&<img className="scan-preview" src={scans[scanIndex].image} alt="Uploaded contract screenshot"/>}<div className="review-fields">{scans[scanIndex].packages.length?scans[scanIndex].packages.map((m,i)=><div className="review-package" key={m.id}><strong>Package {i+1}</strong><label>Item / mission<input value={m.name} onChange={e=>changeScanPackage(i,'name',e.target.value)}/></label><label>Pickup<input value={m.pickup} onChange={e=>changeScanPackage(i,'pickup',e.target.value)}/></label><label>Delivery<input value={m.dropoff} onChange={e=>changeScanPackage(i,'dropoff',e.target.value)}/></label><button className="icon-btn" onClick={()=>setScans(current=>current.map((scan,j)=>j===scanIndex?{...scan,packages:scan.packages.filter((_,k)=>k!==i)}:scan))}>Remove package</button></div>):<p>No package pairs found. Check the text below.</p>}<details><summary>OCR text</summary><pre>{Object.entries(scans[scanIndex].raw).map(([k,v])=>`${k.toUpperCase()}\n${v}`).join('\n\n')}</pre></details><button className="primary" onClick={importScan}>Import these packages</button><button onClick={()=>{setScans(scans.filter((_,i)=>i!==scanIndex));setScanIndex(0)}}>Discard this scan</button></div></div></div>}
       <div className="notice"><AlertTriangle size={16}/><span>Scans the selected contract and pairs each Collect objective with its Deliver objective. Check every package row before building a route.</span></div>
     </section>
     <section className="panel">
