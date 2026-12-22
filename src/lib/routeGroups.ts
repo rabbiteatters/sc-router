@@ -1,6 +1,6 @@
 import { formatPackages, stopIsAutoBalance } from './objectives'
-import { getLocation } from '../store/catalog'
-import type { Mission, MissionObjective, OptimizedRoute, RouteLocationGroup, RouteStop } from '../types'
+import { getLocation, isCustomLocationId } from '../store/catalog'
+import type { Mission, MissionObjective, OptimizedRoute, RouteLocationGroup, RouteStop, StopKind } from '../types'
 
 const isUnplaced = (id: string) => getLocation(id)?.unplaced === true
 
@@ -30,6 +30,27 @@ export function groupRouteByLocation(stops: RouteStop[]): RouteLocationGroup[] {
   }
 
   return groups
+}
+
+/** Campsites and other unlisted stops share a name, so show which contract owns each one. */
+export function customStopLabel(locationId: string, name: string, missionCode?: string): string {
+  if (!missionCode || !isCustomLocationId(locationId)) return name
+  const suffix = ` · ${missionCode}`
+  return name.endsWith(suffix) ? name : `${name}${suffix}`
+}
+
+export function labelCustomGroupNames(
+  groups: RouteLocationGroup[],
+  missions: readonly { id: string; code: string }[],
+): RouteLocationGroup[] {
+  const codeById = new Map(missions.map((m) => [m.id, m.code]))
+  return groups.map((group) => {
+    if (!isCustomLocationId(group.locationId)) return group
+    const code = codeById.get(group.actions[0]?.missionId ?? '')
+    const base = getLocation(group.locationId)?.name ?? group.locationName
+    const locationName = customStopLabel(group.locationId, base, code)
+    return locationName === group.locationName ? group : { ...group, locationName }
+  })
 }
 
 export function leadingDoneCount(done: ReadonlySet<number>): number {
@@ -110,6 +131,83 @@ export function completedMissionIds(
     if (!open.has(id)) completed.add(id)
   }
   return completed
+}
+
+/** A contract whose marker can point at a stop right now. */
+export interface TrackChoice {
+  missionId: string
+  kind: 'pickup' | 'dropoff' | 'both'
+  /** This stop is the mission's next open action on the route. */
+  nextForMission: boolean
+}
+
+export interface TrackSuggestion {
+  /** Best contract to track, or null when nothing here can be tracked yet. */
+  primary: TrackChoice | null
+  /** Other contracts that also have an active marker at this stop. */
+  also: TrackChoice[]
+  /** Contracts with work here whose marker still points at an earlier pickup. */
+  waiting: TrackChoice[]
+}
+
+/**
+ * Which contract to track so the HUD shows this stop.
+ * A delivery marker only appears after that contract's pickups are marked done.
+ * Pickups are treated as available from the start, which matches courier contracts.
+ */
+export function suggestTrackForStop(
+  groups: readonly { actions: readonly { missionId: string; kind: StopKind }[] }[],
+  marks: ReadonlySet<string>,
+  groupIndex: number,
+): TrackSuggestion {
+  const group = groups[groupIndex]
+  if (!group) return { primary: null, also: [], waiting: [] }
+
+  const pickupOpen = new Set<string>()
+  const nextOpenGroup = new Map<string, number>()
+  groups.forEach((visit, index) => {
+    visit.actions.forEach((action, actionIndex) => {
+      if (!action.missionId || marks.has(actionMarkKey(index, actionIndex))) return
+      if (action.kind === 'pickup') pickupOpen.add(action.missionId)
+      if (!nextOpenGroup.has(action.missionId)) nextOpenGroup.set(action.missionId, index)
+    })
+  })
+
+  const openKinds = new Map<string, Set<StopKind>>()
+  const order: string[] = []
+  group.actions.forEach((action, actionIndex) => {
+    if (!action.missionId || marks.has(actionMarkKey(groupIndex, actionIndex))) return
+    let kinds = openKinds.get(action.missionId)
+    if (!kinds) {
+      kinds = new Set()
+      openKinds.set(action.missionId, kinds)
+      order.push(action.missionId)
+    }
+    kinds.add(action.kind)
+  })
+
+  const ready: TrackChoice[] = []
+  const waiting: TrackChoice[] = []
+  for (const missionId of order) {
+    const kinds = openKinds.get(missionId)!
+    const pickupHere = kinds.has('pickup')
+    const dropoffReady = kinds.has('dropoff') && !pickupOpen.has(missionId)
+    const choice: TrackChoice = {
+      missionId,
+      kind: pickupHere && dropoffReady ? 'both' : pickupHere ? 'pickup' : 'dropoff',
+      nextForMission: nextOpenGroup.get(missionId) === groupIndex,
+    }
+    if (pickupHere || dropoffReady) ready.push(choice)
+    else waiting.push(choice)
+  }
+
+  ready.sort((a, b) => Number(b.nextForMission) - Number(a.nextForMission))
+
+  return {
+    primary: ready[0] ?? null,
+    also: ready.slice(1),
+    waiting,
+  }
 }
 
 /**

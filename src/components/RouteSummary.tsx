@@ -9,10 +9,13 @@ import {
   enrichRouteStops,
   followingDoneIndices,
   groupRouteByLocation,
+  labelCustomGroupNames,
   leadingDoneCount,
+  suggestTrackForStop,
+  type TrackSuggestion,
 } from '../lib/routeGroups'
 import { formatPackages } from '../lib/objectives'
-import { getLocation } from '../store/catalog'
+import { getLocation, isCustomLocationId } from '../store/catalog'
 import type { Mission, OptimizedRoute, RouteLocationGroup, RouteStop } from '../types'
 
 interface Props {
@@ -70,7 +73,7 @@ export function RouteSummary({
 }: Props) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const enriched = enrichRouteStops(route, missions)
-  const groups = groupRouteByLocation(enriched.stops)
+  const groups = labelCustomGroupNames(groupRouteByLocation(enriched.stops), missions)
   const routeApprox = groups.some((g) => g.approx)
   const codeFor = (missionId: string) =>
     missions.find((m) => m.id === missionId)?.code ?? ''
@@ -143,6 +146,18 @@ export function RouteSummary({
   const loadsDone = loadMark.all
   const unloadsDone = unloadMark.all
 
+  const trackIndex = groups.findIndex(
+    (group, index) =>
+      index >= safeStep &&
+      group.actions.some((_, actionIndex) => !doneActions.has(actionMarkKey(index, actionIndex))),
+  )
+  const trackGroup = trackIndex >= 0 ? groups[trackIndex] : undefined
+  const track = trackIndex >= 0 ? suggestTrackForStop(groups, doneActions, trackIndex) : null
+  const nextTrack =
+    nextGroup && safeStep + 1 !== trackIndex
+      ? suggestTrackForStop(groups, doneActions, safeStep + 1)
+      : null
+
   const doneCount = leadingDoneCount(doneGroups)
   const followingDone = followingDoneIndices(doneGroups, groups.length, safeStep)
   const finishedMissions = completedMissionIds(groups, doneActions)
@@ -199,6 +214,15 @@ export function RouteSummary({
                 </button>
               </span>
             </span>
+            {track && trackGroup && (
+              <TrackHint
+                suggestion={track}
+                missions={missions}
+                locationName={trackGroup.locationName}
+                exclusive={isCustomLocationId(trackGroup.locationId)}
+                ahead={trackIndex !== safeStep}
+              />
+            )}
           </div>
           <button
             type="button"
@@ -344,6 +368,15 @@ export function RouteSummary({
                     <p className="route-step-sub" title={nextGroup.approx ? APPROX_TITLE : undefined}>
                       leg {formatApproxDistance(nextGroup.legDistance, nextGroup.approx)}
                     </p>
+                  )}
+                  {nextTrack && nextGroup && (
+                    <TrackHint
+                      suggestion={nextTrack}
+                      missions={missions}
+                      locationName={nextGroup.locationName}
+                      exclusive={isCustomLocationId(nextGroup.locationId)}
+                      compact
+                    />
                   )}
                   {nextGroup && nextGroup.actions.length > 0 && (
                     <ul className="route-step-next-cargo">
@@ -797,6 +830,70 @@ function PackageAmount({
         </span>
       ) : null}
     </>
+  )
+}
+
+function trackKindLabel(kind: 'pickup' | 'dropoff' | 'both'): string {
+  if (kind === 'both') return 'Pickup and delivery'
+  return kind === 'pickup' ? 'Pickup marker' : 'Delivery marker'
+}
+
+function missionLabel(missions: Mission[], missionId: string): { code: string; name: string } {
+  const mission = missions.find((m) => m.id === missionId)
+  return { code: mission?.code ?? '', name: mission?.name ?? '' }
+}
+
+function TrackHint({
+  suggestion,
+  missions,
+  locationName,
+  exclusive,
+  ahead = false,
+  compact = false,
+}: {
+  suggestion: TrackSuggestion
+  missions: Mission[]
+  locationName: string
+  exclusive: boolean
+  ahead?: boolean
+  compact?: boolean
+}) {
+  const primary = suggestion.primary
+  const waiting = suggestion.waiting[0]
+  if (!primary && !waiting) return null
+
+  const focus = primary ?? waiting!
+  const label = missionLabel(missions, focus.missionId)
+  const also = suggestion.also
+    .map((choice) => missionLabel(missions, choice.missionId).code)
+    .filter(Boolean)
+  const waitingCodes = suggestion.waiting
+    .map((choice) => missionLabel(missions, choice.missionId).code)
+    .filter(Boolean)
+
+  const why = primary
+    ? [
+        trackKindLabel(primary.kind),
+        exclusive ? 'only this contract shows the stop' : '',
+        also.length ? `${also.join(', ')} also ${also.length === 1 ? 'works' : 'work'}` : '',
+        waitingCodes.length
+          ? `track ${waitingCodes.join(', ')} after ${waitingCodes.length === 1 ? 'its' : 'their'} pickup`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : `Collect ${waitingCodes.join(', ')} first, then track ${waitingCodes.length === 1 ? 'it' : 'one of them'}`
+
+  return (
+    <p className={`route-track${compact ? ' is-compact' : ''}`} title={label.name || undefined}>
+      <span className="route-track-kicker">
+        {ahead ? `Next · ${locationName}` : 'Track'}
+      </span>
+      {ahead && <span className="route-track-kicker">Track</span>}
+      {label.code ? <span className="mission-code route-action-code">{label.code}</span> : null}
+      {!compact && label.name ? <span className="route-track-name">{label.name}</span> : null}
+      <span className="route-track-why">{why}</span>
+    </p>
   )
 }
 

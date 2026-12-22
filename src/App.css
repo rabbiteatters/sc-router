@@ -3085,6 +3085,50 @@ button.danger {
   color: var(--fog);
 }
 
+.route-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.28rem 0.4rem;
+  margin: 0.28rem 0 0;
+  max-width: 100%;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  color: var(--fog);
+}
+
+.route-track-kicker {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mint);
+}
+
+.route-track-name {
+  min-width: 0;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--steel);
+}
+
+.route-track-why {
+  flex-basis: 100%;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.route-track.is-compact {
+  margin-top: 0.35rem;
+}
+
+.route-track.is-compact .route-track-why {
+  flex-basis: auto;
+}
+
 .route-step-current-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -5100,6 +5144,12 @@ button.ghost.map-toggle.on {
   margin: 0.25rem 0 0.5rem;
   font-size: 0.82rem;
   color: var(--amber);
+}
+
+.locate-track {
+  margin: -0.2rem 0 0.5rem;
+  font-size: 0.78rem;
+  color: var(--mint);
 }
 
 .locate-card.tone-ok .locate-status {

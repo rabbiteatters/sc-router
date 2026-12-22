@@ -5,6 +5,7 @@
 import { getAllLocations, getLocation, isCustomLocationId } from '../store/catalog'
 import { missionCustomStopIds, missionPlaceFix } from './missionPlaces'
 import { formatApproxDistance } from './optimizer'
+import { customStopLabel } from './routeGroups'
 import { bodySphere, readingRing, type GmPoint } from './placeSolver'
 import type { Location, Mission, RouteLocationGroup } from '../types'
 
@@ -96,14 +97,18 @@ function stateFor(index: number, step: number, done: ReadonlySet<number>): StopS
 
 /** Route stops in order with the start first; skips stops without a position. */
 function routePoints(groups: RouteLocationGroup[], startId: string, step: number, done: ReadonlySet<number>) {
-  const list: { loc: Location; label: string; state: StopState; index: number }[] = []
+  const list: { loc: Location; label: string; name: string; state: StopState; index: number }[] = []
   const start = getLocation(startId)
-  if (start) list.push({ loc: start, label: 'S', state: 'start', index: -1 })
+  if (start) list.push({ loc: start, label: 'S', name: start.name, state: 'start', index: -1 })
   groups.forEach((g, i) => {
     const loc = getLocation(g.locationId)
-    if (loc) list.push({ loc, label: String(i + 1), state: stateFor(i, step, done), index: i })
+    if (loc) list.push({ loc, label: String(i + 1), name: g.locationName || loc.name, state: stateFor(i, step, done), index: i })
   })
   return list
+}
+
+function missionCodeForStop(missions: Mission[], stopId: string): string | undefined {
+  return missions.find((m) => missionCustomStopIds(m).includes(stopId))?.code
 }
 
 function focusOf(pts: V3[]): MapSceneData['routeFocus'] {
@@ -186,7 +191,7 @@ function bodyScene(
   const stops: MapStop[] = onBody.map((r) => ({
     pos: at(r.loc),
     label: r.label,
-    name: r.loc.name,
+    name: r.name,
     state: r.state,
     unplaced: Boolean(r.loc.unplaced),
   }))
@@ -223,7 +228,7 @@ function bodyScene(
           })
         }
       }
-      const name = getLocation(id)?.name ?? 'Unknown stop'
+      const name = customStopLabel(id, getLocation(id)?.name ?? 'Unknown stop', missionCodeForStop(missions, id))
       for (const alt of fix.alternatives) alternatives.push({ pos: at(alt), name: `${name} (other fit)` })
     }
   }
@@ -289,7 +294,7 @@ function systemScene(
       continue
     }
     if (prev) paths.push({ points: [prev.pos, pos], done: r.state === 'done', ...legLabel(groups[r.index]) })
-    stops.push({ pos, label: r.label, name: `${r.loc.body}: ${r.loc.name}`, state: r.state, unplaced: false })
+    stops.push({ pos, label: r.label, name: `${r.loc.body}: ${r.name}`, state: r.state, unplaced: false })
     prev = { body: r.loc.body, pos }
   }
 

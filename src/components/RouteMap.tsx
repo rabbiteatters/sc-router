@@ -7,6 +7,7 @@ import {
   SYSTEM_VIEW,
 } from '../lib/mapData'
 import { missionCustomStopIds, missionPlaceFix, type MissionPlaceFix } from '../lib/missionPlaces'
+import { customStopLabel } from '../lib/routeGroups'
 import { isMissionEnabled } from '../lib/spread'
 import type { MapFocus, MapFocusMode } from './MapScene'
 import type { Location, Mission, PlaceReading, RouteLocationGroup } from '../types'
@@ -101,7 +102,7 @@ export function RouteMap({
         missionCustomStopIds(m).map((id) => ({
           mission: m,
           id,
-          name: getLocation(id)?.name ?? id,
+          name: customStopLabel(id, getLocation(id)?.name ?? id, m.code),
           stopNumber: routeGroups.findIndex((g) => g.locationId === id) + 1,
           fix: missionPlaceFix(m, id),
         })),
@@ -221,8 +222,9 @@ export function RouteMap({
               <p className="hint">
                 Campsites and other unlisted stops start as a guess near the contract&rsquo;s other
                 stops, so legs to them are marked ≈. Each contract&rsquo;s campsite is its own place.
-                At a known place, read the distance to the stop&rsquo;s marker in your HUD and add it
-                here. Two readings from different places usually pin it down; a third settles a tie.
+                Track that contract, then at a known place read the distance to the stop&rsquo;s
+                marker in your HUD and add it here. Two readings from different places usually pin
+                it down; a third settles a tie.
               </p>
               {unknown.map((u) => (
                 <LocateCard
@@ -339,6 +341,7 @@ function LocateCard({
         </span>
       </div>
       <p className="locate-status">{status.text}</p>
+      <p className="locate-track">Track {mission.code} to see this marker</p>
       {readings.length > 0 && (
         <ul className="locate-readings">
           {readings.map((r) => (

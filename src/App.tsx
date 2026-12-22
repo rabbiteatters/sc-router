@@ -127,6 +127,8 @@ import {
   fullyDoneGroupIndexes,
   followingDoneIndices,
   groupRouteByLocation,
+  customStopLabel,
+  labelCustomGroupNames,
   leadingDoneCount,
   remapActionMarks,
 } from './lib/routeGroups'
@@ -547,10 +549,10 @@ export default function App() {
     [missions, catalog.locations],
   )
   const routeGroups = useMemo(
-    () => (route ? groupRouteByLocation(route.stops) : []),
+    () => (route ? labelCustomGroupNames(groupRouteByLocation(route.stops), missions) : []),
     // placeKey: groups flag legs to stops that are not located yet.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [route, placeKey],
+    [route, missions, placeKey],
   )
   const setPlaceReadings = useCallback(
     (missionId: string, stopId: string, readings: PlaceReading[]) => {
@@ -1873,7 +1875,7 @@ export default function App() {
 
   function calculateRest(currentStep: number) {
     if (!route || !startId) return
-    const groups = groupRouteByLocation(route.stops)
+    const groups = labelCustomGroupNames(groupRouteByLocation(route.stops), missions)
     const doneIdx = followingDoneIndices(doneGroups, groups.length, currentStep)
     if (doneIdx.length <= 0 || doneIdx.length >= groups.length) return
     const doneNotBefore = doneIdx.filter((i) => i > currentStep)
@@ -2861,13 +2863,16 @@ export default function App() {
                       />
                       <p className="stops-line stops-compact">
                         <span className="lbl">In</span>
-                        <StopLocationList stops={m.pickups} getName={locationLabel} />
+                        <StopLocationList
+                          stops={m.pickups}
+                          getName={(id) => customStopLabel(id, locationLabel(id), m.code)}
+                        />
                       </p>
                       <p className="stops-line stops-compact">
                         <span className="lbl">Out</span>
                         <StopLocationList
                           stops={m.dropoffs}
-                          getName={locationLabel}
+                          getName={(id) => customStopLabel(id, locationLabel(id), m.code)}
                         />
                       </p>
                       {m.objectives.some((o) => o.loadNote?.trim()) && (
