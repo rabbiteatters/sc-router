@@ -1,27 +1,34 @@
-# SC Package Route Planner
+# SC Package Router
 
-Desktop browser planner for Star Citizen package contracts. Uses a screenshot OCR popup modeled around the user's SC Hauling Companion workflow.
+Web planner for Star Citizen courier / delivery contracts — multi-mission routes for small hand-held packages under your ship's capacity.
 
-## Start locally
+Rebuilt from SC Hauling Companion. Inspired by [SuperCargo](https://github.com/AquatikJustice/SuperCargo) (capacitated pickup-and-delivery routing) and [sc-hauling.tools](https://sc-hauling.tools/) (run config, distance in Gm).
 
-Install Node.js 20+, then in this folder run:
+## Features
+
+- **Packages, not crates:** every amount is a package count. A hand-held package is 1/8 SCU, so capacity = hold SCU × **packages per SCU** (default 8). Lower it when a ship's grid can't snap packages tightly.
+- **Live APIs:** ships from [UEX](https://api.uexcorp.uk/2.0/) (modular cargo from Erkul / Star Citizen Wiki); locations from UEX terminals + scunpacked coords; LIVE / PTU channel switch
+- **Courier contracts:** Local / Planetary / Stellar / Interstellar Delivery, contractor ranks (Applicant → Elite Contractor), givers and demo contracts from [SCMDB](https://scmdb.net/)
+- **No skipped stops:** every pickup and drop-off is routed; trips split only when packages exceed the hold
+- **Route runner:** step through stops, mark loads/unloads, amend the package count picked up on site, Calculate rest, rearrange
+- **OCR / paste:** screenshot drop, Ctrl+V, multi-screenshot batches, or paste contract text (browser-local Tesseract). Reads `Deliver … to …` / `Collect … from …` objectives plus the briefing's pickup / drop-off lines.
+- **Language packs (Settings, top right):** pick a common community pack (StarStrings, ScCompLangPack and its remixes, Dymerz translations), import a `global.ini` from your computer, or paste another GitHub link (repo, folder, file or raw URL). Contract titles and givers render the way the game shows them, OCR matches pack titles back to their contract, translated objective lines are read, and screenshots use the pack's OCR language.
+- **Share:** snapshot links plus live edit / run / view links
+
+## Run
 
 ```bash
 npm install
 npm run dev
 ```
 
-The GitHub Pages workflow builds and deploys from `main`. `vite.config.js` has the `/sc-router/` base path.
+Refresh the bundled SCMDB delivery templates with `npm run fetch-scmdb` (Node 22.18+).
 
-## Using the planner
+## Credits
 
-- Upload one or more screenshots of the Contracts page, with one selected contract in each image. The popup shows the selected screenshot with the companion-style zoom controls: mouse wheel or +/- buttons, 100–400%, and drag to pan. Each objective becomes a row in an Item | Pickup | Drop-off table; rows with matching pickup and drop-off locations are grouped without merging separate packages.
-- Edit incomplete OCR results in the popup. You can add or remove packages and view raw OCR text. **Save mission** imports the whole reviewed contract; batch navigation moves between screenshots. You can paste contract text in a manual mission popup.
-- The mission list groups packages with the same pickup or delivery location. The route combines all missions into stops grouped by location. Pickups precede their deliveries.
-- UEX 2.0 supplies suggestions for locations (`outposts`, `poi`, `space_stations`, `cities`, `terminals`) and names (`commodities`, `items`). The app fetches these from the browser and never forces a suggested name; missing or unlisted places can be typed manually. UEX availability and browser cross-origin restrictions can affect suggestions.
+- Routing approach adapted from ideas in SuperCargo (`src/shared/route.ts`)
+- UX patterns (capacity, Gm summary) from sc-hauling.tools
+- Coordinates from [UEXcorp](https://uexcorp.space) snapshots bundled in SuperCargo
+- Contract data from [SCMDB](https://scmdb.net/)
 
-## Accuracy and limitations
-
-OCR crop positions are tuned for the supplied 1920×1080 English Contracts screenshots. Text obscured by UI effects or outside the visible objectives may be missing; inspect each package before saving. Package count reflects *visible* objective pairs, not necessarily the entire mission if the objectives list is scrolled.
-
-The route is a greedy pickup-before-delivery ordering based on estimated relative travel costs (unknown pairs cost 100). It does not use verified quantum distances or surface travel times. Mission data stays in browser localStorage on that device; screenshots are processed locally and are not saved. UEX lookup requests go to UEX servers.
+Unofficial Star Citizen community tool — not affiliated with CIG/RSI.
