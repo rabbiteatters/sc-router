@@ -15,7 +15,7 @@ The GitHub Pages workflow builds and deploys from `main`. `vite.config.js` has t
 
 ## Using the planner
 
-- Upload one or more screenshots of the Contracts page, with one selected contract in each image. The popup shows the selected screenshot, with zoom controls and a scrollable image. Each objective becomes a package with its own item, pickup and drop-off.
+- Upload one or more screenshots of the Contracts page, with one selected contract in each image. The popup shows the selected screenshot with the companion-style zoom controls: mouse wheel or +/- buttons, 100–400%, and drag to pan. Each objective becomes a row in an Item | Pickup | Drop-off table; rows with matching pickup and drop-off locations are grouped without merging separate packages.
 - Edit incomplete OCR results in the popup. You can add or remove packages and view raw OCR text. **Save mission** imports the whole reviewed contract; batch navigation moves between screenshots. You can paste contract text in a manual mission popup.
 - The mission list groups packages with the same pickup or delivery location. The route combines all missions into stops grouped by location. Pickups precede their deliveries.
 - UEX 2.0 supplies suggestions for locations (`outposts`, `poi`, `space_stations`, `cities`, `terminals`) and names (`commodities`, `items`). The app fetches these from the browser and never forces a suggested name; missing or unlisted places can be typed manually. UEX availability and browser cross-origin restrictions can affect suggestions.
