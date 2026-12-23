@@ -7,7 +7,7 @@
 import { legacyMissionToObjectives, missionTotalPackages } from './objectives'
 import { buildDropoffs, buildStops } from './spread'
 import { groupRouteByLocation } from './routeGroups'
-import { placeMissionStops, scopeMissionCustomStops } from './missionPlaces'
+import { claimMissionCustomStops, placeMissionStops, scopeMissionCustomStops } from './missionPlaces'
 import {
   distanceBetween,
   getLocation,
@@ -85,6 +85,7 @@ export function repairMissionLocations(missions: Mission[]): Mission[] {
     changed = true
     return { ...stop, locationId: loc.id }
   }
+  const claimed = new Map<string, string>()
   const next = missions.map((m) => {
     const mapped = {
       ...m,
@@ -97,8 +98,9 @@ export function repairMissionLocations(missions: Mission[]): Mission[] {
       })),
     }
     const scoped = scopeMissionCustomStops(mapped)
-    if (scoped !== mapped) changed = true
-    return scoped
+    const owned = claimMissionCustomStops(scoped, claimed)
+    if (scoped !== mapped || owned !== scoped) changed = true
+    return owned
   })
   const out = changed ? next : missions
   placeMissionStops(out)

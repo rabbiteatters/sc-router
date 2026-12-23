@@ -13,7 +13,9 @@ export type V3 = [number, number, number]
 
 const KM_PER_GM = 1e6
 
-export type StopState = 'start' | 'done' | 'current' | 'todo'
+export type StopState = 'start' | 'done' | 'current' | 'next' | 'todo'
+
+export type PathRole = 'done' | 'current' | 'next' | 'ahead'
 
 export interface MapStop {
   pos: V3
@@ -21,6 +23,10 @@ export interface MapStop {
   name: string
   state: StopState
   unplaced: boolean
+  /** Route group index, or -1 for the start. */
+  routeIndex: number
+  /** Last route group drawn on this marker. Same as routeIndex unless a system marker covers several stops. */
+  routeEnd: number
 }
 
 export interface MapRing {
@@ -32,6 +38,9 @@ export interface MapRing {
 export interface MapPath {
   points: V3[]
   done: boolean
+  role: PathRole
+  fromIndex: number
+  toIndex: number
   /** Leg distance, shown at the middle of the path. */
   label?: string
   approx?: boolean
@@ -52,6 +61,8 @@ export interface MapSceneData {
   alternatives: { pos: V3; name: string }[]
   /** Box around the route stops shown here. */
   routeFocus: { center: V3; extent: number } | null
+  /** Current stop, and how far the camera should pull back to keep the active legs in view. */
+  currentFocus: { center: V3; extent: number } | null
   /** Radius of everything shown, for the whole view. */
   extent: number
 }
@@ -91,8 +102,34 @@ export function bodyKeyOf(locationId: string): string | null {
 }
 
 function stateFor(index: number, step: number, done: ReadonlySet<number>): StopState {
+  if (index === step) return 'current'
   if (done.has(index)) return 'done'
-  return index === step ? 'current' : 'todo'
+  return index === step + 1 ? 'next' : 'todo'
+}
+
+function legRole(from: StopState, to: StopState): PathRole {
+  if (to === 'current') return 'current'
+  if (from === 'current') return 'next'
+  if (to === 'done') return 'done'
+  return 'ahead'
+}
+
+function currentFocusOf(
+  stops: readonly { pos: V3; state: StopState }[],
+  local: number,
+): MapSceneData['currentFocus'] {
+  const index = stops.findIndex((stop) => stop.state === 'current')
+  if (index < 0) return null
+  const current = stops[index]
+  let span = 0
+  for (const other of [stops[index - 1], stops[index + 1]]) {
+    if (!other) continue
+    span = Math.max(
+      span,
+      Math.hypot(other.pos[0] - current.pos[0], other.pos[1] - current.pos[1], other.pos[2] - current.pos[2]),
+    )
+  }
+  return { center: current.pos, extent: Math.max(span, local) }
 }
 
 /** Route stops in order with the start first; skips stops without a position. */
@@ -194,6 +231,8 @@ function bodyScene(
     name: r.name,
     state: r.state,
     unplaced: Boolean(r.loc.unplaced),
+    routeIndex: r.index,
+    routeEnd: r.index,
   }))
 
   const paths: MapPath[] = []
@@ -203,9 +242,13 @@ function bodyScene(
     if (bodyKey(a.loc) !== key || bodyKey(b.loc) !== key || a.loc.id === b.loc.id) continue
     const pa = at(a.loc)
     const pb = at(b.loc)
+    const role = legRole(a.state, b.state)
     paths.push({
       points: radius ? arc(pa, pb, radius, lift) : [pa, pb],
-      done: b.state === 'done',
+      done: role === 'done',
+      role,
+      fromIndex: a.index,
+      toIndex: b.index,
       ...legLabel(groups[b.index]),
     })
   }
@@ -247,6 +290,7 @@ function bodyScene(
     rings,
     alternatives,
     routeFocus: focus,
+    currentFocus: currentFocusOf(stops, 1.5),
     extent,
   }
 }
@@ -284,18 +328,39 @@ function systemScene(
   // One marker per visit to a body; consecutive stops there share it.
   const stops: MapStop[] = []
   const paths: MapPath[] = []
-  let prev: { body: string; pos: V3 } | null = null
+  let prev: { body: string; pos: V3; index: number } | null = null
   for (const r of route) {
     const pos = at(r.loc)
     const last = stops[stops.length - 1]
     if (prev && prev.body === r.loc.body && last) {
       if (r.state !== 'start') last.label = last.label.replace(/[–-].*$/, '') + `–${r.label}`
       if (r.state === 'current') last.state = 'current'
+      else if (r.state === 'next' && last.state !== 'current') last.state = 'next'
+      last.routeEnd = r.index
       continue
     }
-    if (prev) paths.push({ points: [prev.pos, pos], done: r.state === 'done', ...legLabel(groups[r.index]) })
-    stops.push({ pos, label: r.label, name: `${r.loc.body}: ${r.name}`, state: r.state, unplaced: false })
-    prev = { body: r.loc.body, pos }
+    if (prev) {
+      const from = stops[stops.length - 1]?.state ?? 'todo'
+      const role = legRole(from, r.state)
+      paths.push({
+        points: [prev.pos, pos],
+        done: role === 'done',
+        role,
+        fromIndex: prev.index,
+        toIndex: r.index,
+        ...legLabel(groups[r.index]),
+      })
+    }
+    stops.push({
+      pos,
+      label: r.label,
+      name: `${r.loc.body}: ${r.name}`,
+      state: r.state,
+      unplaced: false,
+      routeIndex: r.index,
+      routeEnd: r.index,
+    })
+    prev = { body: r.loc.body, pos, index: r.index }
   }
 
   const focus = focusOf(stops.map((s) => s.pos))
@@ -311,6 +376,7 @@ function systemScene(
     rings: [],
     alternatives: [],
     routeFocus: focus,
+    currentFocus: currentFocusOf(stops, Math.max(extent * 0.03, 1)),
     extent,
   }
 }

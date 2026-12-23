@@ -111,6 +111,15 @@ const MIN_SURFACE_POINTS = 8
 const sphereCache = new Map<string, BodySphere | null>()
 let sphereCacheFor: unknown = null
 
+/** Lagrange points and orbital stations are tagged with the planet but are not on its surface. */
+function isOrbitalStop(loc: { name: string; shortName?: string }): boolean {
+  const text = `${loc.name} ${loc.shortName ?? ''}`
+  return (
+    /\b(?:ARC|CRU|HUR|MIC)-L[1-5]\b/i.test(text) ||
+    /\b(?:everus harbor|baijini point|port olisar|seraphim station|port tressler|grim\s*hex)\b/i.test(text)
+  )
+}
+
 /** Planet or moon surface fitted from its catalog locations, or null for stations-only bodies. */
 export function bodySphere(system: string | undefined, body: string): BodySphere | null {
   const { locations } = getCatalog()
@@ -121,7 +130,11 @@ export function bodySphere(system: string | undefined, body: string): BodySphere
   const key = `${system ?? ''}|${body}`
   if (sphereCache.has(key)) return sphereCache.get(key) ?? null
   const onBody = locations.filter(
-    (l) => l.body === body && (l.system ?? '') === (system ?? '') && !isCustomLocationId(l.id),
+    (l) =>
+      l.body === body &&
+      (l.system ?? '') === (system ?? '') &&
+      !isCustomLocationId(l.id) &&
+      !isOrbitalStop(l),
   )
   let result: BodySphere | null = null
   if (onBody.length >= MIN_SURFACE_POINTS) {

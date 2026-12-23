@@ -64,6 +64,11 @@ export function retainStopsForHaul<T extends { locationId: string }>(
       kept.push(stop)
       continue
     }
+    // A campsite's body is guessed from this contract, so a city change must not drop it.
+    if (stop.locationId.startsWith('custom-')) {
+      kept.push(stop)
+      continue
+    }
     if (scope !== 'interstellar' && next.length && !next.every((a) => locationsShareScope(a, loc, scope))) {
       continue
     }

@@ -117,11 +117,27 @@ export function isCustomLocationId(id: string): boolean {
   return id.startsWith('custom-')
 }
 
+function customScopeTag(missionId: string): string {
+  return missionId.replace(/[^a-z0-9]/gi, '').slice(-6).toLowerCase() || 'm'
+}
+
 /** Custom stop id unique to one mission, e.g. two contracts' different campsites. */
 export function scopedCustomId(id: string, missionId: string): string {
   if (!isCustomLocationId(id) || id.includes(CUSTOM_SCOPE_SEP)) return id
-  const tag = missionId.replace(/[^a-z0-9]/gi, '').slice(-6).toLowerCase() || 'm'
-  return `${id}${CUSTOM_SCOPE_SEP}${tag}`
+  return `${id}${CUSTOM_SCOPE_SEP}${customScopeTag(missionId)}`
+}
+
+/** Give this mission its own custom stop id when another mission already owns `id`. */
+export function rescopeCustomId(id: string, missionId: string, taken: ReadonlySet<string>): string {
+  const base = id.split(CUSTOM_SCOPE_SEP)[0] || id
+  const tag = customScopeTag(missionId)
+  let next = `${base}${CUSTOM_SCOPE_SEP}${tag}`
+  if (!taken.has(next)) return next
+  const full = missionId.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'm'
+  next = `${base}${CUSTOM_SCOPE_SEP}${full}`
+  let n = 2
+  while (taken.has(next)) next = `${base}${CUSTOM_SCOPE_SEP}${full}${n++}`
+  return next
 }
 
 /**
@@ -138,6 +154,13 @@ export function placeCustomLocation(
   const next: Location = { ...known, ...at, unplaced }
   customLocations.set(id, next)
   return next
+}
+
+/** Picker label for a custom stop, including the contract that owns it. */
+export function nameCustomLocation(id: string, shortName: string): void {
+  const known = customLocations.get(id) ?? resolveStoredLocation(id)
+  if (!known || known.id !== id || !isCustomLocationId(id) || known.shortName === shortName) return
+  customLocations.set(id, { ...known, shortName })
 }
 
 export function locationLabel(id: string): string {

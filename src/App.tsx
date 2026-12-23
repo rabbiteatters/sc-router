@@ -13,6 +13,7 @@ import {
   type OcrBatchItem,
 } from './components/MissionModal'
 import { RouteSummary } from './components/RouteSummary'
+import { MissionPopup } from './components/MissionPopup'
 
 function LockIcon() {
   return (
@@ -136,6 +137,7 @@ import {
   fullyDoneGroupIndexes,
   followingDoneIndices,
   groupRouteByLocation,
+  missionTagStates,
   customStopLabel,
   labelCustomGroupNames,
   leadingDoneCount,
@@ -470,11 +472,13 @@ function MissionPriorityTags({
   typeLabel,
   sharedKeys,
   onLayout,
+  onOpen,
 }: {
   mission: Mission
   typeLabel: (t: DeliveryType) => string
   sharedKeys: MissionTagKey[]
   onLayout: (missionId: string, layout: MissionTagLayout | null) => void
+  onOpen: (missionId: string) => void
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
@@ -523,12 +527,15 @@ function MissionPriorityTags({
       </div>
       <div className="mission-meta-track">
         {visible.map((c) => (
-          <span
+          <button
             key={c.key}
+            type="button"
             className={`tag${c.key === 'count' ? ' mission-scu-tag' : ''}`}
+            onClick={() => onOpen(mission.id)}
+            aria-label={`Open mission ${mission.code}`}
           >
             {c.label}
-          </span>
+          </button>
         ))}
       </div>
     </div>
@@ -550,6 +557,7 @@ export default function App() {
   const [redoStack, setRedoStack] = useState<Mission[][]>([])
   const [modalStep, setModalStep] = useState<MissionModalStep | null>(null)
   const [editingMissionId, setEditingMissionId] = useState<string | null>(null)
+  const [missionPopupId, setMissionPopupId] = useState<string | null>(null)
   const [route, setRoute] = useState<OptimizedRoute | null>(storedRoute?.route ?? null)
   const [doneActions, setDoneActions] = useState<Set<string>>(initialDoneActions)
   /** Custom stops must be positioned before anything below measures them. */
@@ -588,6 +596,17 @@ export default function App() {
   )
   const [routeRearrange, setRouteRearrange] = useState(false)
   const [routeStep, setRouteStep] = useState(storedRoute?.step ?? 0)
+  const routeMissionTags = useMemo(() => {
+    if (!route) return []
+    const ids = route.selectedMissionIds.length
+      ? route.selectedMissionIds
+      : [...new Set(routeGroups.flatMap((group) => group.actions.map((action) => action.missionId)))]
+    const listed = ids.flatMap((id) => {
+      const mission = missions.find((item) => item.id === id)
+      return mission ? [{ id: mission.id, code: mission.code }] : []
+    })
+    return missionTagStates(routeGroups, doneActions, listed, routeStep)
+  }, [route, routeGroups, doneActions, routeStep, missions])
   const [shareGate, setShareGate] = useState<'wait' | 'done'>(
     openingShare ? 'wait' : 'done',
   )
@@ -1530,7 +1549,7 @@ export default function App() {
 
     const mission = missionFromDraft(scanned)
     const code = mission.code
-    setMissions((prev) => [...prev, mission])
+    setMissions((prev) => repairMissionLocations([...prev, mission]))
     setMissionsInitialized(true)
     clearPlannedRoute()
     setDraft((d) => {
@@ -1770,14 +1789,16 @@ export default function App() {
 
   function saveMission(updated: Mission) {
     setMissions((list) =>
-      list.map((m) =>
-        m.id === updated.id
-          ? {
-              ...updated,
-              ...(m.enabled === false ? { enabled: false as const } : {}),
-              ...(m.places ? { places: m.places } : {}),
-            }
-          : m,
+      repairMissionLocations(
+        list.map((m) =>
+          m.id === updated.id
+            ? {
+                ...updated,
+                ...(m.enabled === false ? { enabled: false as const } : {}),
+                ...(m.places ? { places: m.places } : {}),
+              }
+            : m,
+        ),
       ),
     )
     setMissionsInitialized(true)
@@ -1789,6 +1810,21 @@ export default function App() {
   const editingMission = editingMissionId
     ? missions.find((m) => m.id === editingMissionId) ?? null
     : null
+  const popupMission = missionPopupId
+    ? missions.find((m) => m.id === missionPopupId) ?? null
+    : null
+
+  const openMissionPopup = (missionId: string) => {
+    if (!missions.some((m) => m.id === missionId)) return
+    setMissionPopupId(missionId)
+  }
+
+  const editMissionFromPopup = () => {
+    if (!missionPopupId || lockPlan) return
+    setMissionPopupId(null)
+    setEditingMissionId(missionPopupId)
+    setModalStep('edit')
+  }
 
   function runOptimize() {
     if (!startId) return
@@ -2277,7 +2313,7 @@ export default function App() {
 
   function addOcrMissions(list: Mission[]) {
     if (!list.length) return
-    setMissions((prev) => [...prev, ...list])
+    setMissions((prev) => repairMissionLocations([...prev, ...list]))
     setMissionsInitialized(true)
     clearPlannedRoute()
   }
@@ -2891,7 +2927,14 @@ export default function App() {
                     </label>
                     <div className="mission-main">
                       <div className="mission-title-row">
-                        <span className="mission-code">{m.code}</span>
+                        <button
+                          type="button"
+                          className="mission-code"
+                          onClick={() => openMissionPopup(m.id)}
+                          aria-label={`Open mission ${m.code}`}
+                        >
+                          {m.code}
+                        </button>
                         {finished && (
                           <span className="tag mission-done-tag">Completed</span>
                         )}
@@ -2902,6 +2945,7 @@ export default function App() {
                         typeLabel={typeLabel}
                         sharedKeys={sharedMissionTagKeys}
                         onLayout={onMissionTagLayout}
+                        onOpen={openMissionPopup}
                       />
                       <p className="stops-line stops-compact">
                         <span className="lbl">In</span>
@@ -3015,8 +3059,36 @@ export default function App() {
         <div className="route-column">
           <p className="column-kicker">Route</p>
         <section className={`route-panel panel${viewOnly ? ' plan-locked' : ''}`}>
-          <div className="panel-head">
+          <div className="panel-head route-summary-head">
             <h2>Route summary</h2>
+            {routeMissionTags.length > 0 && (
+              <div className="route-mission-tags" aria-label="Missions on this route">
+                {routeMissionTags.map((tag) => {
+                  const code = missions.find((mission) => mission.id === tag.id)?.code
+                  if (!code) return null
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      className={`mission-code${tag.done ? ' is-done' : ''}${tag.current ? ' is-current' : ''}${tag.next ? ' is-next' : ''}`}
+                      onClick={() => openMissionPopup(tag.id)}
+                      aria-current={tag.current ? 'true' : undefined}
+                      aria-label={
+                        tag.done
+                          ? `${code} completed`
+                          : tag.current
+                            ? `${code}, current stop`
+                            : tag.next
+                              ? `${code}, next stop`
+                              : `Open mission ${code}`
+                      }
+                    >
+                      {code}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             {liveRole && (
               <span
                 className="method-tag"
@@ -3076,6 +3148,7 @@ export default function App() {
               onAmendPickup={amendPickup}
               onLoadNote={setCargoLoadNote}
               readOnly={viewOnly}
+              onOpenMission={openMissionPopup}
               limited={liveRole === 'run'}
               map={
                 <RouteMap
@@ -3323,6 +3396,20 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {popupMission && !modalStep && (
+        <MissionPopup
+          mission={popupMission}
+          groups={routeGroups}
+          doneActions={doneActions}
+          completed={finishedMissionIds.has(popupMission.id)}
+          readOnly={viewOnly}
+          canEdit={!lockPlan}
+          onToggleAction={toggleRouteAction}
+          onEdit={editMissionFromPopup}
+          onClose={() => setMissionPopupId(null)}
+        />
       )}
 
       {modalStep && (

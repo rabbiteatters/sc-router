@@ -1,9 +1,12 @@
 import {
   getLocation,
   isCustomLocationId,
+  nameCustomLocation,
   placeCustomLocation,
+  rescopeCustomId,
   scopedCustomId,
 } from '../store/catalog'
+import { customStopLabel } from './routeGroups'
 import {
   bodySphere,
   nearestOnRing,
@@ -15,6 +18,7 @@ import {
   type GmPoint,
   type PlaceFix,
 } from './placeSolver'
+import { surfaceBody } from './bodies'
 import type { Location, Mission, MissionStop, PlaceReading } from '../types'
 
 export type MissionPlaceFix = PlaceFix & { system?: string; body?: string }
@@ -54,6 +58,54 @@ export function scopeMissionCustomStops(m: Mission): Mission {
   return changed ? next : m
 }
 
+/**
+ * A campsite id belongs to one contract. If another mission already claimed it,
+ * give this mission its own stop and move any readings with it.
+ */
+export function claimMissionCustomStops(m: Mission, claimed: Map<string, string>): Mission {
+  const taken = new Set(claimed.keys())
+  const renames = new Map<string, string>()
+  const claim = (id: string) => {
+    if (!isCustomLocationId(id)) return
+    const owner = claimed.get(id)
+    if (!owner || owner === m.id) {
+      claimed.set(id, m.id)
+      taken.add(id)
+      return
+    }
+    const next = renames.get(id) ?? rescopeCustomId(id, m.id, taken)
+    renames.set(id, next)
+    claimed.set(next, m.id)
+    taken.add(next)
+  }
+  for (const stop of allStops(m)) claim(stop.locationId)
+  if (!renames.size) return m
+
+  const rename = (stop: MissionStop): MissionStop => {
+    const id = renames.get(stop.locationId)
+    return id ? { ...stop, locationId: id } : stop
+  }
+  const places = m.places ? { ...m.places } : undefined
+  if (places) {
+    for (const [from, to] of renames) {
+      if (!places[from]) continue
+      places[to] = places[from]
+      delete places[from]
+    }
+  }
+  return {
+    ...m,
+    pickups: (m.pickups ?? []).map(rename),
+    dropoffs: (m.dropoffs ?? []).map(rename),
+    objectives: m.objectives?.map((o) => ({
+      ...o,
+      pickups: o.pickups.map(rename),
+      dropoffs: o.dropoffs.map(rename),
+    })),
+    ...(places ? { places } : {}),
+  }
+}
+
 /** Stops of this mission with a catalog position. */
 function knownStops(m: Mission): Location[] {
   const out = new Map<string, Location>()
@@ -68,8 +120,9 @@ function knownStops(m: Mission): Location[] {
 function commonBody(locs: Location[]): { system?: string; body: string } | null {
   const counts = new Map<string, { system?: string; body: string; n: number }>()
   for (const l of locs) {
-    const key = `${l.system ?? ''}|${l.body}`
-    const entry = counts.get(key) ?? { system: l.system, body: l.body, n: 0 }
+    const body = surfaceBody(l)
+    const key = `${l.system ?? ''}|${body}`
+    const entry = counts.get(key) ?? { system: l.system, body, n: 0 }
     entry.n += 1
     counts.set(key, entry)
   }
@@ -93,10 +146,21 @@ const GUESS_OFFSET_KM = 2
  * Guess on the surface a little way off the known stops, in a direction fixed
  * per stop so two contracts' campsites never share a spot or sit on an outpost.
  */
-function guessNear(near: GmPoint, sphere: BodySphere, id: string): GmPoint {
+function stopTurn(id: string): number {
   let h = 2166136261
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
-  return nudgeOnSurface(onSurface(near, sphere), sphere, GUESS_OFFSET_KM, (h >>> 0) / 2 ** 32)
+  return (h >>> 0) / 2 ** 32
+}
+
+function guessNear(near: GmPoint, sphere: BodySphere, id: string): GmPoint {
+  return nudgeOnSurface(onSurface(near, sphere), sphere, GUESS_OFFSET_KM, stopTurn(id))
+}
+
+/** Same short offset when the body has no fitted surface, so the guess is not the city itself. */
+function offsetNear(near: GmPoint, id: string): GmPoint {
+  const t = stopTurn(id) * Math.PI * 2
+  const d = GUESS_OFFSET_KM / 1e6
+  return { x: near.x + Math.cos(t) * d, y: near.y + Math.sin(t) * d, z: near.z }
 }
 
 export function missionPlaceReadings(m: Mission, stopId: string): PlaceReading[] {
@@ -127,6 +191,8 @@ export function placeMissionStops(missions: Mission[]): string {
     const home = commonBody(anchors)
     const near = centroid(anchors)
     for (const id of ids) {
+      const loc = getLocation(id)
+      if (loc) nameCustomLocation(id, customStopLabel(id, loc.name, m.code))
       const fix = missionPlaceFix(m, id)
       const system = fix.system ?? home?.system
       const body = fix.body ?? home?.body ?? 'Unknown'
@@ -139,7 +205,7 @@ export function placeMissionStops(missions: Mission[]): string {
       }
       if (!at && near) {
         const sphere = home ? bodySphere(home.system, home.body) : null
-        at = sphere ? guessNear(near, sphere, id) : near
+        at = sphere ? guessNear(near, sphere, id) : offsetNear(near, id)
       }
       if (!at) continue
       const unplaced = fix.status !== 'located'

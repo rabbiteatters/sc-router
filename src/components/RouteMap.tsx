@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getAllLocations, getLocation, isCustomLocationId } from '../store/catalog'
 import {
   bodyKeyOf,
@@ -9,7 +9,7 @@ import {
 import { missionCustomStopIds, missionPlaceFix, type MissionPlaceFix } from '../lib/missionPlaces'
 import { customStopLabel } from '../lib/routeGroups'
 import { isMissionEnabled } from '../lib/spread'
-import type { MapFocus, MapFocusMode } from './MapScene'
+import type { MapFocus, MapFocusMode, MapTravel } from './MapScene'
 import type { Location, Mission, PlaceReading, RouteLocationGroup } from '../types'
 
 const MapScene = lazy(() => import('./MapScene'))
@@ -64,7 +64,10 @@ export function RouteMap({
 }: Omit<Props, 'readOnly' | 'onReadings'>) {
   const [prefs, setPrefs] = useState(loadPrefs)
   const [picked, setPicked] = useState<string | null>(null)
-  const [focus, setFocus] = useState<MapFocus>({ mode: 'route', nonce: 0 })
+  const [focus, setFocus] = useState<MapFocus>({ mode: 'stop', nonce: 0 })
+  const [travel, setTravel] = useState<MapTravel | null>(null)
+  const stepRef = useRef(step)
+  const travelHome = useRef(false)
 
   useEffect(() => {
     try {
@@ -81,9 +84,39 @@ export function RouteMap({
     [routeGroups, startId, placeKey],
   )
   const here = routeGroups[Math.min(step, routeGroups.length - 1)]
+  const hereKey = here ? bodyKeyOf(here.locationId) : null
   const fallback =
-    (here && bodyKeyOf(here.locationId)) || bodies.find((b) => b.stops > 0)?.key || bodies[0]?.key || SYSTEM_VIEW
+    hereKey || bodies.find((b) => b.stops > 0)?.key || bodies[0]?.key || SYSTEM_VIEW
   const view = picked && (picked === SYSTEM_VIEW || bodies.some((b) => b.key === picked)) ? picked : fallback
+
+  useEffect(() => {
+    const from = stepRef.current
+    stepRef.current = step
+    if (from === step) return
+    const hop = prefs.open && Math.abs(step - from) === 1
+    const fromKey = routeGroups[from] ? bodyKeyOf(routeGroups[from].locationId) : null
+    if (hop && picked !== SYSTEM_VIEW && fromKey && hereKey && fromKey !== hereKey) {
+      travelHome.current = true
+      setPicked(SYSTEM_VIEW)
+    } else if (picked !== SYSTEM_VIEW) {
+      travelHome.current = false
+      setPicked(null)
+    } else {
+      travelHome.current = false
+    }
+    if (hop) setTravel((prev) => ({ from, to: step, nonce: (prev?.nonce ?? 0) + 1 }))
+    else {
+      setTravel(null)
+      setFocus((prev) => ({ mode: 'stop', nonce: prev.nonce + 1 }))
+    }
+  }, [step, here?.locationId, hereKey, prefs.open, picked, routeGroups])
+
+  const finishTravel = useCallback(() => {
+    setTravel(null)
+    if (!travelHome.current) return
+    travelHome.current = false
+    setPicked(null)
+  }, [])
   const viewName = view === SYSTEM_VIEW ? 'Whole system' : (bodies.find((b) => b.key === view)?.body ?? '')
 
   const data = useMemo(
@@ -147,7 +180,14 @@ export function RouteMap({
         <div className="map-stage">
           {data ? (
             <Suspense fallback={<p className="hint map-fallback">Loading 3D map…</p>}>
-              <MapScene data={data} focus={focus} showNames={prefs.names} showLegs={prefs.legs} />
+              <MapScene
+                data={data}
+                focus={focus}
+                travel={travel}
+                onTravelEnd={finishTravel}
+                showNames={prefs.names}
+                showLegs={prefs.legs}
+              />
             </Suspense>
           ) : (
             <p className="hint map-fallback">No positions for this view.</p>
@@ -186,6 +226,14 @@ export function RouteMap({
               </button>
             </div>
             <div className="map-tools">
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => setMode('stop')}
+                disabled={!data?.currentFocus}
+              >
+                This stop
+              </button>
               <button type="button" className="ghost" onClick={() => setMode('whole')}>
                 {view === SYSTEM_VIEW ? 'Whole system' : 'Whole body'}
               </button>

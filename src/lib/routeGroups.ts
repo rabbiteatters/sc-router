@@ -133,6 +133,48 @@ export function completedMissionIds(
   return completed
 }
 
+export interface MissionTagState {
+  id: string
+  done: boolean
+  /** Mission to track at the stop the route is on. */
+  current: boolean
+  /** Mission to track at the following stop. */
+  next: boolean
+}
+
+/**
+ * Mission tags in code order. Current and next stops stay highlighted in place.
+ */
+export function missionTagStates(
+  groups: readonly { actions: readonly { missionId: string; kind: StopKind }[] }[],
+  marks: ReadonlySet<string>,
+  missions: readonly { id: string; code: string }[],
+  step: number,
+): MissionTagState[] {
+  const done = completedMissionIds(groups, marks)
+  const safeStep = Math.min(Math.max(0, step), Math.max(0, groups.length - 1))
+  const currentId = trackMissionId(groups, marks, safeStep)
+  const nextId = trackMissionId(groups, marks, safeStep + 1)
+
+  return [...missions]
+    .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }))
+    .map(({ id }) => {
+      const finished = done.has(id)
+      const current = !finished && id === currentId
+      return { id, done: finished, current, next: !finished && !current && id === nextId }
+    })
+}
+
+function trackMissionId(
+  groups: readonly { actions: readonly { missionId: string; kind: StopKind }[] }[],
+  marks: ReadonlySet<string>,
+  step: number,
+): string | null {
+  if (step < 0 || step >= groups.length) return null
+  const suggestion = suggestTrackForStop(groups, marks, step)
+  return suggestion.primary?.missionId ?? suggestion.waiting[0]?.missionId ?? null
+}
+
 /** A contract whose marker can point at a stop right now. */
 export interface TrackChoice {
   missionId: string

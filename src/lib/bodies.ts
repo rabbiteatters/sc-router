@@ -211,3 +211,17 @@ export function buildPlanetBranches(bodies: string[]): PlanetBranch[] {
 export function listPlanetGroups(bodies: string[]): string[] {
   return buildPlanetBranches(bodies).map((b) => b.planet)
 }
+
+const SYSTEM_BODY = new Set(['Stanton', 'Pyro', 'Nyx', 'Unknown'])
+
+/**
+ * Planet or moon a stop sits on. Some catalog rows only store the star system,
+ * so a city such as Lorville arrives as body "Stanton".
+ */
+export function surfaceBody(loc: LocBodyRef): string {
+  const body = normalizeBody(loc.body)
+  if (!SYSTEM_BODY.has(planetGroup(body)) && !SYSTEM_BODY.has(body)) return body
+  const worlds = locationBodies(loc).filter((tag) => !SYSTEM_BODY.has(tag))
+  const planet = worlds.find((tag) => !isMoon(tag))
+  return planet ?? worlds[0] ?? body
+}

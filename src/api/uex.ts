@@ -10,6 +10,7 @@ import {
   resolveScWikiVersion,
   type ModularCargoFit,
 } from './scWiki'
+import { surfaceBody } from '../lib/bodies'
 
 /** Known stations missing coords in the SuperCargo snapshot (Gm). */
 export const LOCATION_COORD_OVERRIDES: Record<
@@ -347,14 +348,21 @@ export async function fetchLocations(): Promise<Location[]> {
 
     const system =
       (override?.system || l.system || '').toLowerCase() || 'unknown'
-    const body =
+    const id = slug(l.code || l.name)
+    const rawBody =
       override?.body ||
       l.body ||
-      l.operator ||
-      (system === 'pyro' ? 'Pyro' : system === 'stanton' ? 'Stanton' : system)
+      (system === 'pyro' ? 'Pyro' : system === 'stanton' ? 'Stanton' : system === 'nyx' ? 'Nyx' : system)
+    const body = surfaceBody({
+      id,
+      name: l.name,
+      shortName: shortName(l),
+      body: rawBody,
+      system,
+    })
 
     mapped.push({
-      id: slug(l.code || l.name),
+      id,
       name: l.name,
       shortName: shortName(l),
       body,

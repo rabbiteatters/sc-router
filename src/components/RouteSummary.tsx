@@ -45,6 +45,8 @@ interface Props {
   /** Load position presets e.g. "Backpack". */
   loadNotePresets?: string[]
   readOnly?: boolean
+  /** Open the mission popup from a mission tag. */
+  onOpenMission?: (missionId: string) => void
   /** Loads, unloads, and remaining stops can change. Missions stay fixed. */
   limited?: boolean
   /** Map sits between the next stop and the remaining load and stop info. */
@@ -73,6 +75,7 @@ export function RouteSummary({
   onLoadNote,
   loadNotePresets = [],
   readOnly = false,
+  onOpenMission,
   limited = false,
   map,
   locate,
@@ -83,6 +86,7 @@ export function RouteSummary({
   const routeApprox = groups.some((g) => g.approx)
   const codeFor = (missionId: string) =>
     missions.find((m) => m.id === missionId)?.code ?? ''
+  const openMission = onOpenMission
 
   const maxStep = Math.max(0, groups.length - 1)
   const safeStep = Math.min(step, maxStep)
@@ -161,10 +165,6 @@ export function RouteSummary({
   const doneCount = leadingDoneCount(doneGroups)
   const followingDone = followingDoneIndices(doneGroups, groups.length, safeStep)
   const finishedMissions = completedMissionIds(groups, doneActions)
-  const completedCodes = route.selectedMissionIds
-    .filter((id) => finishedMissions.has(id))
-    .map((id) => codeFor(id))
-    .filter(Boolean)
   const missionTotal = route.selectedMissionIds.length
   const missionDone = route.selectedMissionIds.filter((id) =>
     finishedMissions.has(id),
@@ -220,6 +220,7 @@ export function RouteSummary({
                 missions={missions}
                 locationName={current.locationName}
                 exclusive={isCustomLocationId(current.locationId)}
+                onOpenMission={openMission}
               />
             )}
           </div>
@@ -254,6 +255,7 @@ export function RouteSummary({
                   {stepStats.loads.map((a, i) => (
                     <li key={`${a.missionId}-load-${i}`}>
                       <CargoLine
+                        missionId={a.missionId}
                         code={codeFor(a.missionId)}
                         item={a.item || 'Package'}
                         count={Math.abs(a.cargoDelta)}
@@ -266,6 +268,7 @@ export function RouteSummary({
                           actionMarkKey(safeStep, current ? current.actions.indexOf(a) : i),
                         )}
                         locked={readOnly}
+                        onOpenMission={openMission}
                         onNote={(note) => onLoadNote(a.missionId, a.item, note)}
                         onToggle={() =>
                           onToggleAction(safeStep, current ? current.actions.indexOf(a) : i)
@@ -303,6 +306,7 @@ export function RouteSummary({
                   {stepStats.unloads.map((a, i) => (
                     <li key={`${a.missionId}-unload-${i}`}>
                       <CargoLine
+                        missionId={a.missionId}
                         code={codeFor(a.missionId)}
                         item={a.item || a.missionName}
                         count={Math.abs(a.cargoDelta)}
@@ -315,6 +319,7 @@ export function RouteSummary({
                           actionMarkKey(safeStep, current ? current.actions.indexOf(a) : i),
                         )}
                         locked={readOnly}
+                        onOpenMission={openMission}
                         onNote={(note) => onLoadNote(a.missionId, a.item, note)}
                         onToggle={() =>
                           onToggleAction(safeStep, current ? current.actions.indexOf(a) : i)
@@ -341,6 +346,7 @@ export function RouteSummary({
                 missions={missions}
                 locationName={nextGroup.locationName}
                 exclusive={isCustomLocationId(nextGroup.locationId)}
+                onOpenMission={openMission}
               />
             )}
           </div>
@@ -372,7 +378,11 @@ export function RouteSummary({
                         {a.kind === 'pickup' ? 'Load' : 'Unload'}
                       </span>
                       <span className="route-step-next-cargo-name">
-                        <MissionCode code={codeFor(a.missionId)} />
+                        <MissionCode
+                          missionId={a.missionId}
+                          code={codeFor(a.missionId)}
+                          onOpenMission={openMission}
+                        />
                         {a.item || a.missionName}{' '}
                         <span className="route-step-scu">
                           <PackageAmount
@@ -442,15 +452,6 @@ export function RouteSummary({
             </div>
           </div>
         </div>
-        {completedCodes.length > 0 && (
-          <div className="route-completed">
-            {completedCodes.map((code) => (
-              <span key={code} className="tag mission-done-tag">
-                {code} Completed
-              </span>
-            ))}
-          </div>
-        )}
       </div>
 
       <div className={`route-details${detailsOpen ? '' : ' collapsed'}`}>
@@ -644,6 +645,7 @@ export function RouteSummary({
                     <span className="mini-badge pickup">IN</span>
                     <div className="action-body pickup-compact">
                       <CargoLine
+                        missionId={a.missionId}
                         code={codeFor(a.missionId)}
                         item={a.item || 'Package'}
                         count={Math.abs(a.cargoDelta)}
@@ -655,6 +657,7 @@ export function RouteSummary({
                         kind="pickup"
                         marked={doneActions.has(actionMarkKey(gi, ai))}
                         locked={readOnly}
+                        onOpenMission={openMission}
                         onNote={(note) => onLoadNote(a.missionId, a.item, note)}
                         onToggle={() => onToggleAction(gi, ai)}
                         amend={{
@@ -677,6 +680,7 @@ export function RouteSummary({
                     <span className="mini-badge dropoff">OUT</span>
                     <div className="action-body pickup-compact">
                       <CargoLine
+                        missionId={a.missionId}
                         code={codeFor(a.missionId)}
                         item={a.item || a.missionName}
                         count={Math.abs(a.cargoDelta)}
@@ -688,6 +692,7 @@ export function RouteSummary({
                         kind="dropoff"
                         marked={doneActions.has(actionMarkKey(gi, ai))}
                         locked={readOnly}
+                        onOpenMission={openMission}
                         onNote={(note) => onLoadNote(a.missionId, a.item, note)}
                         onToggle={() => onToggleAction(gi, ai)}
                       />
@@ -862,6 +867,7 @@ function TrackHint({
   exclusive,
   ahead = false,
   compact = false,
+  onOpenMission,
 }: {
   suggestion: TrackSuggestion
   missions: Mission[]
@@ -869,6 +875,7 @@ function TrackHint({
   exclusive: boolean
   ahead?: boolean
   compact?: boolean
+  onOpenMission?: (missionId: string) => void
 }) {
   const primary = suggestion.primary
   const waiting = suggestion.waiting[0]
@@ -902,18 +909,42 @@ function TrackHint({
         {ahead ? `Next · ${locationName}` : 'Track'}
       </span>
       {ahead && <span className="route-track-kicker">Track</span>}
-      {label.code ? <span className="mission-code route-action-code">{label.code}</span> : null}
+      <MissionCode missionId={focus.missionId} code={label.code} onOpenMission={onOpenMission} />
       {!compact && label.name ? <span className="route-track-name">{label.name}</span> : null}
       <span className="route-track-why">{why}</span>
     </p>
   )
 }
 
-function MissionCode({ code, completed }: { code: string; completed?: boolean }) {
+function MissionCode({
+  missionId,
+  code,
+  completed,
+  onOpenMission,
+}: {
+  missionId?: string
+  code: string
+  completed?: boolean
+  onOpenMission?: (missionId: string) => void
+}) {
   if (!code && !completed) return null
+  const open = missionId && onOpenMission ? () => onOpenMission(missionId) : undefined
   return (
     <>
-      {code ? <span className="mission-code route-action-code">{code}</span> : null}
+      {code ? (
+        open ? (
+          <button
+            type="button"
+            className="mission-code route-action-code"
+            onClick={open}
+            aria-label={`Open mission ${code}`}
+          >
+            {code}
+          </button>
+        ) : (
+          <span className="mission-code route-action-code">{code}</span>
+        )
+      ) : null}
       {completed ? <span className="tag mission-done-tag">Completed</span> : null}
     </>
   )
@@ -951,6 +982,7 @@ function StopComplete({
 }
 
 function CargoLine({
+  missionId,
   code,
   item,
   count,
@@ -962,11 +994,13 @@ function CargoLine({
   kind,
   marked,
   locked,
+  onOpenMission,
   onNote,
   onToggle,
   showLabel = true,
   amend,
 }: {
+  missionId: string
   code: string
   item: string
   count: number
@@ -978,6 +1012,7 @@ function CargoLine({
   kind: 'pickup' | 'dropoff'
   marked: boolean
   locked: boolean
+  onOpenMission?: (missionId: string) => void
   onNote: (note: string) => void
   onToggle: () => void
   showLabel?: boolean
@@ -993,7 +1028,7 @@ function CargoLine({
       <span className="route-step-status" aria-hidden />
       <div className="route-step-cargo-body">
         <div className="route-step-cargo-main">
-          <MissionCode code={code} />
+          <MissionCode missionId={missionId} code={code} onOpenMission={onOpenMission} />
           <span className="route-step-item">{item}</span>
           <span className="route-step-scu">
             <PackageAmount count={count} confirmed={confirmed} balanced={balanced} unit />
