@@ -1,6 +1,9 @@
+import { inferRepTrack, REP_TRACKS } from './repOcr'
+
 export interface FactionRepScan {
   at: number
   faction: string
+  track: string
   standing: string
   rank: string
   /** 0–1 fill of the current rank bar. */
@@ -10,6 +13,7 @@ export interface FactionRepScan {
 
 export interface FactionRepRecord {
   faction: string
+  track: string
   standing: string
   rank: string
   progress: number
@@ -22,6 +26,8 @@ export interface FactionRepStore {
   lastScanAt: number
   lastMessage: string
 }
+
+export type FactionRepSort = 'name' | 'recent'
 
 const KEY = 'sc-packages-faction-reps-v1'
 const HISTORY_LIMIT = 12
@@ -45,6 +51,70 @@ function factionKey(name: string): string {
   return normalizeFaction(name).toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
+function normalizeTrack(track: string, rank = ''): string {
+  const labeled = track.replace(/\s+/g, ' ').trim()
+  if (labeled) {
+    const known = REP_TRACKS.find((name) => name.toLowerCase() === labeled.toLowerCase())
+    return known ?? labeled
+  }
+  return inferRepTrack(rank) || 'Reputation'
+}
+
+function recordKey(faction: string, track: string): string {
+  return `${factionKey(faction)}|${normalizeTrack(track).toLowerCase()}`
+}
+
+function trackOrder(track: string): number {
+  const index = REP_TRACKS.findIndex((name) => name.toLowerCase() === track.toLowerCase())
+  return index === -1 ? REP_TRACKS.length : index
+}
+
+export function sortFactionReps(
+  factions: FactionRepRecord[],
+  sort: FactionRepSort = 'name',
+): FactionRepRecord[] {
+  const rows = [...factions]
+  if (sort === 'recent') {
+    const latest = new Map<string, number>()
+    for (const row of rows) {
+      const key = factionKey(row.faction)
+      latest.set(key, Math.max(latest.get(key) ?? 0, row.updatedAt))
+    }
+    return rows.sort((a, b) => {
+      const recent = (latest.get(factionKey(b.faction)) ?? 0) - (latest.get(factionKey(a.faction)) ?? 0)
+      if (recent) return recent
+      const faction = a.faction.localeCompare(b.faction)
+      if (faction) return faction
+      return trackOrder(a.track) - trackOrder(b.track) || b.updatedAt - a.updatedAt
+    })
+  }
+  return rows.sort((a, b) => {
+    const faction = a.faction.localeCompare(b.faction)
+    if (faction) return faction
+    return trackOrder(a.track) - trackOrder(b.track) || a.track.localeCompare(b.track)
+  })
+}
+
+function readScan(
+  scan: Partial<FactionRepScan>,
+  faction: string,
+  fallbackTrack: string,
+): FactionRepScan | null {
+  const at = Number(scan.at) || 0
+  if (at <= 0) return null
+  const rank = String(scan.rank ?? '')
+  const next: FactionRepScan = {
+    at,
+    faction,
+    track: normalizeTrack(String(scan.track ?? fallbackTrack), rank),
+    standing: String(scan.standing ?? ''),
+    rank,
+    progress: clampProgress(Number(scan.progress)),
+  }
+  if (typeof scan.screenshot === 'string') next.screenshot = scan.screenshot
+  return next
+}
+
 export function loadFactionReps(
   canonicalize: (name: string) => string = (name) => name,
 ): FactionRepStore {
@@ -52,44 +122,46 @@ export function loadFactionReps(
     const raw = localStorage.getItem(KEY)
     if (!raw) return { ...EMPTY_REP_STORE, factions: [] }
     const parsed = JSON.parse(raw) as Partial<FactionRepStore>
-    const factions = Array.isArray(parsed.factions)
-      ? parsed.factions
-          .map((row) => {
-            const faction = normalizeFaction(
-              canonicalize(String(row?.faction ?? '')) || String(row?.faction ?? ''),
-            )
-            if (!faction) return null
-            const history: FactionRepScan[] = Array.isArray(row.history)
-              ? row.history
-                  .map((scan) => {
-                    const next: FactionRepScan = {
-                      at: Number(scan.at) || 0,
-                      faction,
-                      standing: String(scan.standing ?? ''),
-                      rank: String(scan.rank ?? ''),
-                      progress: clampProgress(Number(scan.progress)),
-                    }
-                    if (typeof scan.screenshot === 'string') next.screenshot = scan.screenshot
-                    return next
-                  })
-                  .filter((scan) => scan.at > 0)
-                  .slice(-HISTORY_LIMIT)
-              : []
-            const record: FactionRepRecord = {
-              faction,
-              standing: String(row.standing ?? ''),
-              rank: String(row.rank ?? ''),
-              progress: clampProgress(Number(row.progress)),
-              updatedAt: Number(row.updatedAt) || history.at(-1)?.at || 0,
-              history,
-            }
-            return record
-          })
-          .filter((row): row is FactionRepRecord => row !== null)
-      : []
+    const loaded = Array.isArray(parsed.factions) ? parsed.factions : []
+    const split: FactionRepRecord[] = []
+    for (const row of loaded) {
+      const faction = normalizeFaction(
+        canonicalize(String(row?.faction ?? '')) || String(row?.faction ?? ''),
+      )
+      if (!faction) continue
+      const history = Array.isArray(row.history)
+        ? row.history
+            .map((scan) => readScan(scan, faction, String(row.track ?? '')))
+            .filter((scan): scan is FactionRepScan => scan !== null)
+            .slice(-HISTORY_LIMIT)
+        : []
+      const groups = new Map<string, FactionRepScan[]>()
+      if (history.length) {
+        for (const scan of history) {
+          const key = recordKey(faction, scan.track)
+          groups.set(key, [...(groups.get(key) ?? []), scan])
+        }
+      } else {
+        const track = normalizeTrack(String(row.track ?? ''), String(row.rank ?? ''))
+        groups.set(recordKey(faction, track), [])
+      }
+      for (const scans of groups.values()) {
+        const ordered = [...scans].sort((a, b) => a.at - b.at).slice(-HISTORY_LIMIT)
+        const latest = ordered.at(-1)
+        split.push({
+          faction,
+          track: latest?.track || normalizeTrack(String(row.track ?? ''), String(row.rank ?? '')),
+          standing: latest?.standing || String(row.standing ?? ''),
+          rank: latest?.rank || String(row.rank ?? ''),
+          progress: latest ? latest.progress : clampProgress(Number(row.progress)),
+          updatedAt: latest?.at || Number(row.updatedAt) || 0,
+          history: ordered,
+        })
+      }
+    }
     const merged = new Map<string, FactionRepRecord>()
-    for (const row of factions) {
-      const key = factionKey(row.faction)
+    for (const row of split) {
+      const key = recordKey(row.faction, row.track)
       const prev = merged.get(key)
       if (!prev) {
         merged.set(key, row)
@@ -105,7 +177,7 @@ export function loadFactionReps(
       })
     }
     return {
-      factions: [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt),
+      factions: sortFactionReps([...merged.values()], 'name'),
       lastScanAt: Number(parsed.lastScanAt) || 0,
       lastMessage: typeof parsed.lastMessage === 'string' ? parsed.lastMessage : '',
     }
@@ -124,31 +196,30 @@ export function recordFactionScan(
   message: string,
 ): FactionRepStore {
   const faction = normalizeFaction(scan.faction)
+  const track = normalizeTrack(scan.track, scan.rank)
   const nextScan: FactionRepScan = {
     ...scan,
     faction,
+    track,
     progress: clampProgress(scan.progress),
   }
-  const existing = store.factions.find(
-    (row) => factionKey(row.faction) === factionKey(faction),
-  )
+  const key = recordKey(faction, track)
+  const existing = store.factions.find((row) => recordKey(row.faction, row.track) === key)
   const history = [...(existing?.history ?? []), nextScan].slice(-HISTORY_LIMIT)
   const record: FactionRepRecord = {
     faction: faction || existing?.faction || '',
+    track,
     standing: nextScan.standing || existing?.standing || '',
     rank: nextScan.rank || existing?.rank || '',
     progress: nextScan.progress,
     updatedAt: nextScan.at,
     history,
   }
-  const factions = [
-    record,
-    ...store.factions.filter(
-      (row) => factionKey(row.faction) !== factionKey(faction),
-    ),
-  ]
   const next = {
-    factions,
+    factions: sortFactionReps(
+      [record, ...store.factions.filter((row) => recordKey(row.faction, row.track) !== key)],
+      'name',
+    ),
     lastScanAt: nextScan.at,
     lastMessage: message,
   }

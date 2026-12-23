@@ -20,6 +20,8 @@ export interface RankBar {
 export interface FactionRepReading {
   isRepPage: boolean
   faction: string
+  /** Career track on this page, such as Standing or Hauling. */
+  track: string
   standing: string
   rank: string
   progress: number
@@ -31,6 +33,7 @@ export interface FactionRepReading {
 const HEADER_CROP = { x: 0.32, y: 0.09, w: 0.52, h: 0.18 }
 const FACTION_CROP = { x: 0.36, y: 0.175, w: 0.42, h: 0.05 }
 const STANDING_CROP = { x: 0.36, y: 0.215, w: 0.18, h: 0.035 }
+const TRACK_CROP = { x: 0.34, y: 0.245, w: 0.32, h: 0.06 }
 const RANK_CROP = { x: 0.33, y: 0.2, w: 0.56, h: 0.56 }
 const KNOWN_FACTIONS = [
   'Adagio Holdings',
@@ -48,9 +51,14 @@ const KNOWN_FACTIONS = [
   'Intersec Defense Solutions',
   'Interstellar Transport Guild',
   'Ling Family Hauling',
+  'Mercenary Guild',
   'Northrock Service Group',
+  'Recco Battaglia',
   'Red Wind Linehaul',
   'Rough & Ready',
+  'Shubin Interstellar',
+  'United Wayfarers Club',
+  'Vaughn',
 ]
 
 const STANDING_WORDS = [
@@ -58,28 +66,62 @@ const STANDING_WORDS = [
   'Friendly',
   'Cordial',
   'Allied',
+  'Ally',
   'Trusted',
   'Ambivalent',
   'Unfriendly',
   'Hostile',
 ]
 
+/** Track titles shown above the rank cards. Longest names first. */
+export const REP_TRACKS = [
+  'Bounty Hunting',
+  'Standing',
+  'Hauling',
+  'Security',
+  'Courier',
+] as const
+
 const HAULING_RANKS_LOW = [
   'Trainee',
   'Rookie',
   'Junior',
+  'Member',
   'Experienced',
   'Senior',
-  'Expert',
   'Master',
+]
+
+const SECURITY_RANKS_LOW = [
+  'Applicant',
+  'Security Trainee',
+  'Jr. Security Contractor',
+  'Security Contractor',
+  'Sr. Security Contractor',
+  'Lead Security Contractor',
+  'Elite Security Contractor',
+]
+
+const BOUNTY_RANKS_LOW = [
+  'Applicant',
+  'Probationary Guild Member',
+  'Junior Guild Member',
+  'Guild Member',
+  'Senior Guild Member',
+  'Veteran Guild Member',
+  'Guild Steward',
+  'Tracker Trainee',
+  'Associate Tracker',
+  'Tracker',
+  'Advanced Tracker',
+  'Senior Tracker',
+  'Master Tracker',
 ]
 
 const EXTRA_RANKS = [
   ...HAULING_RANKS_LOW,
-  'Member',
-  'Guild Member',
-  'Senior Member',
-  'Master Member',
+  ...SECURITY_RANKS_LOW,
+  ...BOUNTY_RANKS_LOW,
 ]
 
 const COURIER_RANKS_LOW = [...COURIER_RANKS].reverse()
@@ -182,6 +224,13 @@ export function findRankBars(image: ImageData): RankBar[] {
     }
   }
 
+  // A lone bar has no completed sibling to define full width, so use the usual card bar width.
+  if (bars.length === 1) {
+    const expected = Math.max(bars[0].w, Math.round(width * 0.067))
+    bars[0].fill = Math.min(1, bars[0].w / expected)
+    bars[0].w = expected
+  }
+
   // Selected card has a bright green frame around the current rank.
   for (const bar of bars) {
     const left = Math.max(0, bar.x - Math.round(width * 0.03))
@@ -201,16 +250,15 @@ export function findRankBars(image: ImageData): RankBar[] {
 }
 
 export function looksLikeRepPage(bars: RankBar[], text = ''): boolean {
-  const rowCounts = new Map<number, number>()
-  for (const bar of bars) {
-    const key = Math.round(bar.y / 8)
-    rowCounts.set(key, (rowCounts.get(key) ?? 0) + 1)
-  }
-  const grid = [...rowCounts.values()].some((n) => n >= 2) || bars.length >= 3
   const labeled =
-    /\bstanding\b/i.test(text) &&
-    (/\bcareer\b/i.test(text) || /\bdossier\b/i.test(text) || /\brep\b/i.test(text))
-  return grid || labeled
+    (/\bcareer\b/i.test(text) || /\bdossier\b/i.test(text)) &&
+    (/\bstanding\b/i.test(text) ||
+      /\bhauling\b/i.test(text) ||
+      /\bsecurity\b/i.test(text) ||
+      /\bbounty hunting\b/i.test(text) ||
+      /\brep\b/i.test(text))
+  // A faction can show only the current rank bar, so one bar is enough to inspect the page.
+  return bars.length >= 1 || labeled
 }
 
 function currentBar(bars: RankBar[]): RankBar | null {
@@ -274,9 +322,55 @@ function parseStanding(text: string): string {
   return STANDING_WORDS.find((word) => lower.includes(word.toLowerCase())) ?? ''
 }
 
+export function parseRepTrack(text: string): string {
+  const hay = text.replace(/\s+/g, ' ').toLowerCase()
+  return REP_TRACKS.find((track) => hay.includes(track.toLowerCase())) ?? ''
+}
+
+export function inferRepTrack(rank: string, ranks: string[] = [], text = ''): string {
+  const labeled = parseRepTrack(text)
+  if (labeled) return labeled
+  const names = [rank, ...ranks].map((name) => name.toLowerCase())
+  if (names.some((name) => name.includes('security'))) return 'Security'
+  if (names.some((name) => name.includes('guild') || name.includes('tracker') || name.includes('steward'))) {
+    return 'Bounty Hunting'
+  }
+  if (names.some((name) => HAULING_RANKS_LOW.some((rankName) => name === rankName.toLowerCase()))) {
+    return 'Hauling'
+  }
+  if (names.some((name) => COURIER_RANKS_LOW.some((rankName) => name === rankName.toLowerCase()))) {
+    return 'Standing'
+  }
+  return ''
+}
+
+function ranksForTrack(track: string): string[] {
+  if (track === 'Hauling') return HAULING_RANKS_LOW
+  if (track === 'Security') return SECURITY_RANKS_LOW
+  if (track === 'Bounty Hunting') return BOUNTY_RANKS_LOW
+  return COURIER_RANKS_LOW
+}
+
 function parseRanks(text: string): string[] {
   const hay = text.replace(/\n/g, ' ').toLowerCase()
   const names = [
+    'Elite Security Contractor',
+    'Lead Security Contractor',
+    'Sr. Security Contractor',
+    'Jr. Security Contractor',
+    'Security Contractor',
+    'Security Trainee',
+    'Probationary Guild Member',
+    'Veteran Guild Member',
+    'Senior Guild Member',
+    'Junior Guild Member',
+    'Guild Steward',
+    'Guild Member',
+    'Associate Tracker',
+    'Advanced Tracker',
+    'Senior Tracker',
+    'Master Tracker',
+    'Tracker Trainee',
     'Elite Contractor',
     'Head Contractor',
     'Veteran Contractor',
@@ -284,6 +378,7 @@ function parseRanks(text: string): string[] {
     'Jr. Contractor',
     'Contractor',
     'Applicant',
+    'Tracker',
     ...EXTRA_RANKS,
   ].sort((a, b) => b.length - a.length)
   const taken: Array<[number, number]> = []
@@ -349,13 +444,14 @@ export async function readFactionRepImage(
   const ctx = drawSource(bitmap, canvas)
   const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const bars = findRankBars(pixels)
-  const likelyRep = looksLikeRepPage(bars)
+  const likelyRep = bars.length >= 1
 
   if (!likelyRep) {
     bitmap.close()
     return {
       isRepPage: false,
       faction: '',
+      track: '',
       standing: '',
       rank: '',
       progress: 0,
@@ -382,19 +478,25 @@ export async function readFactionRepImage(
     const header = await cropForOcr(bitmap, HEADER_CROP)
     const factionCrop = await cropForOcr(bitmap, FACTION_CROP)
     const standingCrop = await cropForOcr(bitmap, STANDING_CROP)
+    const trackCrop = await cropForOcr(bitmap, TRACK_CROP)
     const rankCrop = await cropForOcr(bitmap, RANK_CROP)
     const headerText = ((await worker.recognize(header)).data.text ?? '').trim()
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE })
     const factionText = ((await worker.recognize(factionCrop)).data.text ?? '').trim()
     const standingText = ((await worker.recognize(standingCrop)).data.text ?? '').trim()
+    const trackText = ((await worker.recognize(trackCrop)).data.text ?? '').trim()
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT })
     const rankText = ((await worker.recognize(rankCrop)).data.text ?? '').trim()
-    const text = [headerText, factionText, standingText, rankText].filter(Boolean).join('\n')
+    const text = [headerText, factionText, standingText, trackText, rankText].filter(Boolean).join('\n')
     const ranks = parseRanks(rankText || headerText)
     const bar = currentBar(bars)
     const rankIndex = bar ? bars.indexOf(bar) : -1
-    const hauling = ranks.some((name) => HAULING_RANKS_LOW.includes(name))
-    const ladder = hauling ? HAULING_RANKS_LOW : COURIER_RANKS_LOW
+    const track =
+      parseRepTrack(trackText) ||
+      parseRepTrack(rankText) ||
+      parseRepTrack(headerText) ||
+      inferRepTrack('', ranks, '')
+    const ladder = ranksForTrack(track)
     const rank =
       (ranks.length === bars.length && rankIndex >= 0 ? ranks[rankIndex] : undefined) ||
       (rankIndex >= 0 ? ladder[rankIndex] : undefined) ||
@@ -405,11 +507,14 @@ export async function readFactionRepImage(
       canonicalFactionName(parseFactionName(factionText) || parseFactionName(headerText))
     const standing =
       parseStanding(standingText) || parseStanding(headerText) || parseStanding(factionText)
-    const isRepPage = looksLikeRepPage(bars, text) && Boolean(faction || ranks.length)
+    const resolvedTrack = track || inferRepTrack(rank, ranks, text)
+    const isRepPage =
+      looksLikeRepPage(bars, text) && Boolean(faction || ranks.length || resolvedTrack)
     onProgress?.({ status: 'Reputation read', progress: 1 })
     return {
       isRepPage,
       faction,
+      track: resolvedTrack,
       standing,
       rank,
       progress: bar?.fill ?? 0,
@@ -427,9 +532,10 @@ export function summarizeRepReading(reading: FactionRepReading): string {
   if (!reading.isRepPage) return 'Not a Reputation & Career screenshot'
   const pct = `${Math.round(reading.progress * 100)}%`
   const faction = reading.faction || 'Unknown faction'
+  const track = reading.track ? ` · ${reading.track}` : ''
   const rank = reading.rank || 'rank unread'
   const standing = reading.standing ? ` · ${reading.standing}` : ''
-  return `${faction}${standing} · ${rank} · ${pct}`
+  return `${faction}${track}${standing} · ${rank} · ${pct}`
 }
 
 export function imageLooksLikeRepPage(file: File | Blob): Promise<boolean> {

@@ -70,6 +70,7 @@ export function ReputationApp() {
           {
             at: Date.now(),
             faction,
+            track: reading.track,
             standing: reading.standing,
             rank: reading.rank,
             progress: reading.progress,
