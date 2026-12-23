@@ -12,6 +12,7 @@ Rebuilt from SC Hauling Companion. Inspired by [SuperCargo](https://github.com/A
 - **No skipped stops:** every pickup and drop-off is routed; trips split only when packages exceed the hold
 - **Route runner:** step through stops, mark loads/unloads, amend the package count picked up on site, Calculate rest, rearrange
 - **OCR / paste:** screenshot drop, Ctrl+V, multi-screenshot batches, or paste contract text (browser-local Tesseract). Reads `Deliver … to …` / `Collect … from …` objectives plus the briefing's pickup / drop-off lines.
+- **Faction reputation:** a separate local page. Print Screen while Reputation & Career is open, or use Scan latest, drop, or paste. OCR reads the faction, standing, rank, and bar fill, then tracks progression between scans.
 - **Language packs (Settings, top right):** pick a common community pack (StarStrings, ScCompLangPack and its remixes, Dymerz translations), import a `global.ini` from your computer, or paste another GitHub link (repo, folder, file or raw URL). Contract titles and givers render the way the game shows them, OCR matches pack titles back to their contract, translated objective lines are read, and screenshots use the pack's OCR language.
 - **Share:** snapshot links plus live edit / run / view links
 
@@ -21,6 +22,8 @@ Rebuilt from SC Hauling Companion. Inspired by [SuperCargo](https://github.com/A
 npm install
 npm run dev
 ```
+
+The package router opens at `/sc-router/`. Faction reputation is a separate page at `/sc-reputation/`.
 
 Refresh the bundled SCMDB delivery templates with `npm run fetch-scmdb` (Node 22.18+).
 

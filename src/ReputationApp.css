@@ -1,0 +1,216 @@
+.rep-app {
+  position: relative;
+  min-height: 100vh;
+  color: var(--ink);
+  isolation: isolate;
+}
+
+.atmosphere {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 70% 45% at 8% -5%, rgba(72, 180, 110, 0.14), transparent 52%),
+    radial-gradient(ellipse 55% 40% at 100% 0%, rgba(56, 110, 140, 0.16), transparent 48%),
+    radial-gradient(ellipse 50% 35% at 70% 100%, rgba(20, 40, 48, 0.55), transparent 55%),
+    linear-gradient(165deg, #10171c 0%, #172028 42%, #121a20 100%);
+}
+
+.atmosphere::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.28;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: linear-gradient(to bottom, black, transparent 90%);
+}
+
+.rep-topbar {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 1.15rem 1.25rem 0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.brand {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.45rem, 3.4vw, 2rem);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mint);
+}
+
+.tagline {
+  margin: 0.2rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.rep-shell {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 0.35rem 1.25rem 2.5rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.panel {
+  background:
+    linear-gradient(165deg, rgba(36, 48, 56, 0.92), rgba(20, 28, 34, 0.9));
+  border: 1px solid rgba(148, 176, 196, 0.12);
+  border-radius: 12px;
+  padding: 1.05rem 1.15rem 1.2rem;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+  min-width: 0;
+}
+
+.panel h2,
+.panel-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fog);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.hint {
+  margin: 0.65rem 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+.hint.tight {
+  margin: 0 0 0.75rem;
+}
+
+.empty {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+}
+
+button.ghost {
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 0.5rem 0.9rem;
+  border-radius: 3px;
+  border: 1px solid rgba(148, 176, 196, 0.28);
+  background: transparent;
+  color: var(--fog);
+  cursor: pointer;
+}
+
+button.ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+button.ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rep-drop.is-over {
+  border-color: rgba(72, 180, 110, 0.7);
+  box-shadow: 0 0 0 1px rgba(72, 180, 110, 0.35);
+}
+
+.faction-rep-status {
+  margin: 0 0 0.75rem;
+  color: var(--fog);
+  font-size: 0.86rem;
+}
+
+.faction-rep-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.faction-rep-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto;
+  gap: 0.5rem;
+  align-items: baseline;
+  font-size: 0.88rem;
+}
+
+.faction-rep-row strong {
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+}
+
+.faction-rep-pct {
+  font-variant-numeric: tabular-nums;
+  color: var(--mint);
+}
+
+.faction-rep-bar {
+  margin-top: 0.35rem;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(148, 176, 196, 0.16);
+}
+
+.faction-rep-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--mint, #48b46e);
+}
+
+.faction-rep-delta {
+  margin: 0.3rem 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.faction-rep-history {
+  list-style: none;
+  margin: 0.55rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.faction-rep-history li {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+@media (max-width: 640px) {
+  .faction-rep-row,
+  .faction-rep-history li {
+    grid-template-columns: 1fr auto;
+  }
+
+  .faction-rep-row span:nth-child(2),
+  .faction-rep-history li span:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+}
