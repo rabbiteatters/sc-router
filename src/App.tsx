@@ -560,7 +560,7 @@ export default function App() {
   const [editingMissionId, setEditingMissionId] = useState<string | null>(null)
   const [missionPopupId, setMissionPopupId] = useState<string | null>(null)
   const [route, setRoute] = useState<OptimizedRoute | null>(storedRoute?.route ?? null)
-  /** A campsite reading changed; the rest of the route can be recalculated. */
+  /** A campsite reading changed since the remaining route was last planned. */
   const [placeRestDirty, setPlaceRestDirty] = useState(false)
   const [doneActions, setDoneActions] = useState<Set<string>>(initialDoneActions)
   /** Custom stops must be positioned before anything below measures them. */
@@ -3119,7 +3119,7 @@ export default function App() {
                     <button
                       key={tag.id}
                       type="button"
-                      className={`mission-code${tag.done ? ' is-done' : ''}${tag.current ? ' is-current' : ''}${tag.next ? ' is-next' : ''}`}
+                      className={`mission-code${tag.done ? ' is-done' : ''}${tag.here ? ' is-here' : ''}${tag.current ? ' is-current' : ''}${tag.next ? ' is-next' : ''}`}
                       onClick={() => openMissionPopup(tag.id)}
                       aria-current={tag.current ? 'true' : undefined}
                       aria-label={

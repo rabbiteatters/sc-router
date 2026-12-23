@@ -561,10 +561,23 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
   const dotTexture = circleTexture()
   const haloTexture = ringTexture()
 
+  let focusMode: MapFocusMode = 'stop'
+  const zoneKey = (scene: MapSceneData | null) =>
+    scene
+      ? [
+          scene.currentFocus?.extent.toFixed(2) ?? '',
+          scene.routeFocus?.extent.toFixed(2) ?? '',
+          ...scene.shells.map((shell) => shell.radius.toFixed(2)),
+          ...scene.rings.map((ring) => ring.radius.toFixed(2)),
+          ...scene.zones.map((zone) => String(zone.points.length)),
+        ].join('|')
+      : ''
+
   const setData = (next: MapSceneData) => {
     const bodyChanged = data?.key !== next.key
     const prevStop = data?.currentFocus?.center.join(',') ?? ''
     const nextStop = next.currentFocus?.center.join(',') ?? ''
+    const zoneChanged = zoneKey(data) !== zoneKey(next)
     trip = null
     traveler.visible = false
     shipAnchor = null
@@ -845,6 +858,7 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
     parkShip()
     if (pendingTravel && startTravel(pendingTravel)) return
     if (bodyChanged || prevStop !== nextStop) focus(next.currentFocus ? 'stop' : next.routeFocus ? 'route' : 'whole')
+    else if (zoneChanged) focus(focusMode)
     else requestRender()
   }
 
@@ -1052,6 +1066,7 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
   }
 
   const focus = (mode: MapFocusMode) => {
+    focusMode = mode
     if (trip || pendingTravel) finishTravel(false)
     if (!data) return
     const r = data.sphereRadius

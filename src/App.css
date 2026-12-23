@@ -457,6 +457,13 @@
   margin-right: 0;
 }
 
+.route-mission-tags .mission-code.is-here {
+  padding: 0.2rem 0.7rem;
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
 .route-mission-tags .mission-code.is-done {
   opacity: 0.42;
   filter: grayscale(0.7);

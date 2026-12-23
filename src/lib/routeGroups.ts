@@ -136,6 +136,8 @@ export function completedMissionIds(
 export interface MissionTagState {
   id: string
   done: boolean
+  /** Mission has a load or unload at the stop the route is on. */
+  here: boolean
   /** Mission to track at the stop the route is on. */
   current: boolean
   /** Mission to track at the following stop. */
@@ -153,6 +155,9 @@ export function missionTagStates(
 ): MissionTagState[] {
   const done = completedMissionIds(groups, marks)
   const safeStep = Math.min(Math.max(0, step), Math.max(0, groups.length - 1))
+  const hereIds = new Set(
+    (groups[safeStep]?.actions ?? []).map((action) => action.missionId).filter(Boolean),
+  )
   const currentId = trackMissionId(groups, marks, safeStep)
   const nextId = trackMissionId(groups, marks, safeStep + 1)
 
@@ -161,7 +166,13 @@ export function missionTagStates(
     .map(({ id }) => {
       const finished = done.has(id)
       const current = !finished && id === currentId
-      return { id, done: finished, current, next: !finished && !current && id === nextId }
+      return {
+        id,
+        done: finished,
+        here: hereIds.has(id),
+        current,
+        next: !finished && !current && id === nextId,
+      }
     })
 }
 

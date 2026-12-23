@@ -339,11 +339,15 @@ export function MissingPositions({
           onReadings={onReadings}
         />
       ))}
-      {!readOnly && showCalculateRest && onCalculateRest && (
+      {!readOnly && onCalculateRest && (
         <div className="locate-recalc">
-          <p className="hint">Distance updated. Calculate rest to replan the remaining stops.</p>
+          <p className="hint">
+            {showCalculateRest
+              ? 'Distance updated. Recalculate rest to replan the remaining stops.'
+              : 'Recalculate rest to replan the remaining stops from these campsite distances.'}
+          </p>
           <button type="button" className="primary" onClick={onCalculateRest}>
-            Calculate rest
+            Recalculate rest
           </button>
         </div>
       )}
