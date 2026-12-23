@@ -247,7 +247,12 @@ export function RouteMap({
               </button>
             </div>
           </div>
-          <p className="map-legend">Drag to turn · scroll or pinch to zoom · tap a marker for its name</p>
+          <p className="map-legend">
+            Drag to turn · scroll or pinch to zoom · tap a marker for its name
+            {data && (data.shells.length > 0 || data.rings.length > 0 || data.zones.length > 0)
+              ? ' · amber marks where a campsite can be from the distances entered'
+              : ''}
+          </p>
         </div>
       )}
     </div>
@@ -263,6 +268,9 @@ interface MissingProps {
   placeKey: string
   readOnly: boolean
   onReadings: (missionId: string, stopId: string, readings: PlaceReading[]) => void
+  /** A reading changed and the remaining route has not been recalculated yet. */
+  showCalculateRest?: boolean
+  onCalculateRest?: () => void
 }
 
 /** Distance readings for campsites and other stops the catalog does not place. */
@@ -274,6 +282,8 @@ export function MissingPositions({
   placeKey,
   readOnly,
   onReadings,
+  showCalculateRest = false,
+  onCalculateRest,
 }: MissingProps) {
   const unknown = useMemo(
     () =>
@@ -329,6 +339,14 @@ export function MissingPositions({
           onReadings={onReadings}
         />
       ))}
+      {!readOnly && showCalculateRest && onCalculateRest && (
+        <div className="locate-recalc">
+          <p className="hint">Distance updated. Calculate rest to replan the remaining stops.</p>
+          <button type="button" className="primary" onClick={onCalculateRest}>
+            Calculate rest
+          </button>
+        </div>
+      )}
     </div>
   )
 }

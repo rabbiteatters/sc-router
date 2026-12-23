@@ -267,13 +267,13 @@ export function ObjectivesEditor({
 
                   {noteOpen[obj.id] || obj.loadNote ? (
                     <label className="field objective-load-note">
-                      <span>Load position</span>
+                      <span>Marker name</span>
                       <input
                         type="text"
                         maxLength={80}
                         value={obj.loadNote ?? ''}
-                        placeholder="Where these packages ride (seat, locker, hold)"
-                        aria-label={`Load position for ${obj.item || 'packages'}`}
+                        placeholder="Name on the marker, if it differs from the contract"
+                        aria-label={`Marker name for ${obj.item || 'packages'}`}
                         onChange={(e) =>
                           patchAt(index, { ...obj, loadNote: e.target.value })
                         }
@@ -287,7 +287,7 @@ export function ObjectivesEditor({
                         setNoteOpen((prev) => ({ ...prev, [obj.id]: true }))
                       }
                     >
-                      Add load note
+                      Add marker name
                     </button>
                   )}
 

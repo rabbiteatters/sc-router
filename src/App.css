@@ -3481,6 +3481,11 @@ button.danger {
   color: var(--fog);
 }
 
+.route-step-contract {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
 .route-step-cargo-meta {
   display: flex;
   align-items: center;
@@ -4451,6 +4456,7 @@ button.danger {
 
 .ocr-batch-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 0.75rem;
@@ -5255,6 +5261,16 @@ button.ghost.map-toggle.on {
   border-color: rgba(212, 140, 48, 0.4);
 }
 
+.map-label.zone {
+  border-radius: 9px;
+  color: var(--amber);
+  background: rgba(22, 16, 10, 0.82);
+  border: 1px solid rgba(212, 140, 48, 0.55);
+  line-height: 1rem;
+  text-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .map-tip {
   z-index: 2;
 }
@@ -5474,4 +5490,17 @@ button.ghost.locate-remove {
 
 .locate-add button.primary {
   padding: 0.4rem 0.9rem;
+}
+
+.locate-recalc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  margin-top: 0.75rem;
+}
+
+.locate-recalc .hint {
+  margin: 0;
 }

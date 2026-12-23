@@ -99,6 +99,7 @@ import {
   formatPackages,
   legacyMissionToObjectives,
   missionItemLabel,
+  missionMarkerLabel,
   packageItemSuggestions,
   missionTotalPackages,
   withObjectiveAggregates,
@@ -402,7 +403,7 @@ function buildMissionTagCandidates(
   typeLabel: (t: DeliveryType) => string,
 ): MissionTagCandidate[] {
   const item =
-    missionItemLabel(legacyMissionToObjectives(mission)) ||
+    missionMarkerLabel(legacyMissionToObjectives(mission)) ||
     mission.item?.trim() ||
     ''
   const list: MissionTagCandidate[] = [
@@ -559,6 +560,8 @@ export default function App() {
   const [editingMissionId, setEditingMissionId] = useState<string | null>(null)
   const [missionPopupId, setMissionPopupId] = useState<string | null>(null)
   const [route, setRoute] = useState<OptimizedRoute | null>(storedRoute?.route ?? null)
+  /** A campsite reading changed; the rest of the route can be recalculated. */
+  const [placeRestDirty, setPlaceRestDirty] = useState(false)
   const [doneActions, setDoneActions] = useState<Set<string>>(initialDoneActions)
   /** Custom stops must be positioned before anything below measures them. */
   const placeKey = useMemo(
@@ -573,6 +576,8 @@ export default function App() {
   )
   const setPlaceReadings = useCallback(
     (missionId: string, stopId: string, readings: PlaceReading[]) => {
+      if (viewOnlyRef.current) return
+      setPlaceRestDirty(true)
       setMissions((prev) =>
         prev.map((m) => {
           if (m.id !== missionId) return m
@@ -682,6 +687,7 @@ export default function App() {
     setRouteRearrange(false)
     setRouteStep(0)
     setRestHere(null)
+    setPlaceRestDirty(false)
   }
 
   function openShare() {
@@ -935,6 +941,7 @@ export default function App() {
     setUndoStack([])
     setRedoStack([])
     setRoute(snap.route)
+    setPlaceRestDirty(false)
     shareNeedsRoute.current = !snap.route
     const groups = snap.route ? groupRouteByLocation(snap.route.stops) : []
     const known = actionKeysForGroups(
@@ -1519,7 +1526,9 @@ export default function App() {
       ? [
           ocrPending.index,
           m.id,
+          m.code,
           m.name,
+          item?.imageUrl ?? '',
           m.total,
           m.item ?? '',
           m.rewardAuec ?? 0,
@@ -1834,6 +1843,7 @@ export default function App() {
     setDoneActions(new Set())
     setRouteRearrange(false)
     setRouteStep(0)
+    setPlaceRestDirty(false)
     setConfigCollapsed(true)
     setMissionsCollapsed(true)
     setWorkspace('route')
@@ -1922,6 +1932,7 @@ export default function App() {
     const restGroups = groupRouteByLocation(next.stops)
     setRouteStep(Math.max(0, Math.min(doneCount - 1, restGroups.length - 1)))
     setRestHere(null)
+    setPlaceRestDirty(false)
   }
 
   function calculateRest(currentStep: number) {
@@ -1948,6 +1959,20 @@ export default function App() {
       return
     }
     finishCalculateRest(currentStep)
+  }
+
+  /** After a campsite distance change, replan the stops still ahead. */
+  function calculateRestAfterPlace() {
+    if (viewOnly || !route || !startId) return
+    const groups = labelCustomGroupNames(groupRouteByLocation(route.stops), missions)
+    const safeStep = Math.max(0, Math.min(routeStep, Math.max(0, groups.length - 1)))
+    const doneIdx = followingDoneIndices(doneGroups, groups.length, safeStep)
+    if (doneIdx.length > 0 && doneIdx.length < groups.length) {
+      calculateRest(safeStep)
+      return
+    }
+    replanRestAfterAmend(repairMissionLocations(missions))
+    setPlaceRestDirty(false)
   }
 
   function moveRemainingGroup(index: number, delta: -1 | 1) {
@@ -2339,6 +2364,30 @@ export default function App() {
     flushSync(() => {
       setOcrPending({ ...pending, index })
     })
+  }
+
+  /** Flip loaded screenshots and give mission codes to the new order. */
+  function reverseOcrOrder() {
+    if (!ocrPending || ocrBusy || ocrPending.applyToMissionId) return
+    if (ocrPending.items.length < 2) return
+    const pending = pendingWithCurrentDraft(ocrPending)
+    const codes = pending.items.flatMap((item) =>
+      item.missions.map((mission) => mission.code),
+    )
+    let codeAt = 0
+    const items = [...pending.items].reverse().map((item) => ({
+      ...item,
+      missions: item.missions.map((mission) => ({
+        ...mission,
+        code: codes[codeAt++] ?? mission.code,
+      })),
+    }))
+    const index = items.length - 1 - pending.index
+    lastOcrFillSig.current = ''
+    flushSync(() => {
+      setOcrPending({ ...pending, items, index })
+    })
+    setOcrStatus('Reversed image order')
   }
 
   const ocrFillMission =
@@ -2963,7 +3012,7 @@ export default function App() {
                       </p>
                       {m.objectives.some((o) => o.loadNote?.trim()) && (
                         <p className="mission-load-note">
-                          Load:{' '}
+                          Marker:{' '}
                           {m.objectives
                             .map((o) => o.loadNote?.trim())
                             .filter(Boolean)
@@ -3169,6 +3218,8 @@ export default function App() {
                   placeKey={placeKey}
                   readOnly={viewOnly}
                   onReadings={setPlaceReadings}
+                  showCalculateRest={placeRestDirty}
+                  onCalculateRest={calculateRestAfterPlace}
                 />
               }
             />
@@ -3431,6 +3482,7 @@ export default function App() {
           ocrItems={ocrPending?.items ?? []}
           ocrIndex={ocrPending?.index ?? 0}
           onOcrIndex={selectOcrIndex}
+          onReverseOcrOrder={reverseOcrOrder}
           ocrFillMission={ocrFillMission}
           ocrBusy={ocrBusy}
           ocrProgress={ocrProgress}

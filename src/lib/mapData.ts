@@ -6,7 +6,17 @@ import { getAllLocations, getLocation, isCustomLocationId } from '../store/catal
 import { missionCustomStopIds, missionPlaceFix } from './missionPlaces'
 import { formatApproxDistance } from './optimizer'
 import { customStopLabel } from './routeGroups'
-import { bodySphere, readingRing, type GmPoint } from './placeSolver'
+import {
+  READING_TOLERANCE_KM,
+  bodySphere,
+  pointsOnRing,
+  readingRing,
+  readingSphere,
+  ringHitsSphere,
+  spheresCross,
+  surfaceZoneArcs,
+  type GmPoint,
+} from './placeSolver'
 import type { Location, Mission, RouteLocationGroup } from '../types'
 
 export type V3 = [number, number, number]
@@ -33,6 +43,28 @@ export interface MapRing {
   center: V3
   axis: V3
   radius: number
+  /** Distance value drawn on the ring. */
+  label?: string
+  tip?: string
+  role?: 'reading' | 'zone'
+  /** Half-width of the possible band, in scene units. */
+  band?: number
+}
+
+/** Open-space sphere of places one distance reading allows. */
+export interface MapShell {
+  center: V3
+  radius: number
+  label: string
+  tip: string
+  role: 'reading' | 'zone'
+}
+
+/** Stretch of surface that still fits every reading. */
+export interface MapZoneArc {
+  points: V3[]
+  label?: string
+  tip?: string
 }
 
 export interface MapPath {
@@ -57,6 +89,8 @@ export interface MapSceneData {
   stops: MapStop[]
   paths: MapPath[]
   rings: MapRing[]
+  shells: MapShell[]
+  zones: MapZoneArc[]
   /** Other spots that fit an unknown stop's readings. */
   alternatives: { pos: V3; name: string }[]
   /** Box around the route stops shown here. */
@@ -254,30 +288,94 @@ function bodyScene(
   }
 
   const rings: MapRing[] = []
+  const shells: MapShell[] = []
+  const zones: MapZoneArc[] = []
   const alternatives: MapSceneData['alternatives'] = []
+  const zonePts: V3[] = []
   const routeIds = new Set(groups.map((g) => g.locationId))
+  const toRing = (ring: { center: GmPoint; axis: [number, number, number]; radiusKm: number }): Pick<MapRing, 'center' | 'axis' | 'radius'> => ({
+    center: at(ring.center),
+    axis: [ring.axis[0], ring.axis[2], -ring.axis[1]],
+    radius: ring.radiusKm,
+  })
   for (const m of missions) {
     for (const id of missionCustomStopIds(m)) {
-      if (!routeIds.has(id) || bodyKeyOf(id) !== key) continue
+      if (!routeIds.has(id)) continue
       const fix = missionPlaceFix(m, id)
+      const fixKey = fix.body ? `${fix.system ?? ''}|${fix.body}` : bodyKeyOf(id)
+      if (fixKey !== key) continue
+      const readings = m.places?.[id]?.readings ?? []
+      const name = customStopLabel(id, getLocation(id)?.name ?? 'Unknown stop', missionCodeForStop(missions, id))
       if (fix.sphere) {
-        for (const r of m.places?.[id]?.readings ?? []) {
+        for (const r of readings) {
           const ring = readingRing(r, fix.sphere)
           if (!ring) continue
+          const from = getLocation(r.fromId)?.name ?? r.fromId
+          const label = formatReadingKm(r.km)
           rings.push({
-            center: at(ring.center),
-            axis: [ring.axis[0], ring.axis[2], -ring.axis[1]],
-            radius: ring.radiusKm,
+            ...toRing(ring),
+            label,
+            tip: `${name} · ${label} from ${from}`,
+            role: 'reading',
+            band: READING_TOLERANCE_KM,
           })
+          for (const p of pointsOnRing(ring, 24)) zonePts.push(at(p))
+        }
+        if (readings.length > 1) {
+          for (const arc of surfaceZoneArcs(readings, fix.sphere)) {
+            const points = arc.map(at)
+            zones.push({ points, label: 'Possible zone', tip: `${name} · possible zone` })
+            zonePts.push(...points)
+          }
+        }
+      } else {
+        const spheres = readings
+          .map((r) => {
+            const ball = readingSphere(r)
+            return ball ? { r, ball, from: getLocation(r.fromId)?.name ?? r.fromId } : null
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        for (const { r, ball, from } of spheres) {
+          const label = formatReadingKm(r.km)
+          const center = at(ball.center)
+          shells.push({
+            center,
+            radius: ball.radiusKm,
+            label,
+            tip: `${name} · ${label} from ${from}`,
+            role: spheres.length > 1 ? 'reading' : 'zone',
+          })
+          zonePts.push(center, [center[0] + ball.radiusKm, center[1], center[2]], [center[0], center[1] + ball.radiusKm, center[2]])
+        }
+        if (spheres.length === 2) {
+          const cross = spheresCross(spheres[0].ball, spheres[1].ball)
+          if (cross && cross.radiusKm > 0.05) {
+            rings.push({
+              ...toRing(cross),
+              label: 'Possible zone',
+              tip: `${name} · possible zone`,
+              role: 'zone',
+            })
+            for (const p of pointsOnRing(cross, 24)) zonePts.push(at(p))
+          }
+        } else if (spheres.length >= 3) {
+          const cross = spheresCross(spheres[0].ball, spheres[1].ball)
+          if (cross) {
+            for (const hit of ringHitsSphere(cross, spheres[2].ball.center, spheres[2].ball.radiusKm)) {
+              const fits = spheres.every(({ ball }) => Math.abs(distKm(hit, ball.center) - ball.radiusKm) <= READING_TOLERANCE_KM * 2)
+              if (!fits) continue
+              alternatives.push({ pos: at(hit), name: `${name} (possible)` })
+              zonePts.push(at(hit))
+            }
+          }
         }
       }
-      const name = customStopLabel(id, getLocation(id)?.name ?? 'Unknown stop', missionCodeForStop(missions, id))
       for (const alt of fix.alternatives) alternatives.push({ pos: at(alt), name: `${name} (other fit)` })
     }
   }
 
   const points = known.map((l) => ({ pos: at(l), name: l.name }))
-  const focus = focusOf([...stops.map((s) => s.pos), ...alternatives.map((a) => a.pos)])
+  const focus = focusOf([...stops.map((s) => s.pos), ...alternatives.map((a) => a.pos), ...zonePts])
   const extent = radius ?? Math.max(1, ...points.map((p) => Math.hypot(...p.pos)))
   return {
     key,
@@ -288,9 +386,11 @@ function bodyScene(
     stops,
     paths,
     rings,
+    shells,
+    zones,
     alternatives,
     routeFocus: focus,
-    currentFocus: currentFocusOf(stops, 1.5),
+    currentFocus: focusCampsiteZone(stops, zonePts),
     extent,
   }
 }
@@ -374,11 +474,45 @@ function systemScene(
     stops,
     paths,
     rings: [],
+    shells: [],
+    zones: [],
     alternatives: [],
     routeFocus: focus,
     currentFocus: currentFocusOf(stops, Math.max(extent * 0.03, 1)),
     extent,
   }
+}
+
+function formatReadingKm(km: number): string {
+  return `${km < 10 ? km.toFixed(1) : Math.round(km)} km`
+}
+
+function distKm(a: GmPoint, b: GmPoint): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) * KM_PER_GM
+}
+
+/**
+ * Frame the current stop on its campsite zone. An unlocated guess can sit far
+ * from the readings, so it does not decide the zoom.
+ */
+function focusCampsiteZone(
+  stops: MapStop[],
+  zonePts: V3[],
+): MapSceneData['currentFocus'] {
+  const current = stops.find((stop) => stop.state === 'current')
+  if (zonePts.length && (!current || current.unplaced)) {
+    const box = focusOf(zonePts)
+    if (box) return { center: box.center, extent: Math.max(box.extent, 2) }
+  }
+  const placed = stops.filter((stop) => !stop.unplaced)
+  const focus = currentFocusOf(placed.length ? placed : stops, 1.5)
+  if (!focus || !zonePts.length) return focus ?? currentFocusOf(stops, 1.5)
+  let extent = focus.extent
+  for (const p of zonePts) {
+    const d = Math.hypot(p[0] - focus.center[0], p[1] - focus.center[1], p[2] - focus.center[2])
+    if (d <= Math.max(focus.extent * 4, 250)) extent = Math.max(extent, d)
+  }
+  return { center: focus.center, extent }
 }
 
 function legLabel(g: RouteLocationGroup | undefined): Pick<MapPath, 'label' | 'approx'> {

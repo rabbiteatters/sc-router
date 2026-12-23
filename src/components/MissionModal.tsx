@@ -132,6 +132,8 @@ interface Props {
   ocrItems: OcrBatchItem[]
   ocrIndex: number
   onOcrIndex: (index: number) => void
+  /** Flip the loaded screenshot order and the mission codes that follow it. */
+  onReverseOcrOrder?: () => void
   /** When editing, OCR result to merge into the form */
   ocrFillMission?: Mission | null
   ocrBusy: boolean
@@ -173,6 +175,7 @@ export function MissionModal({
   ocrItems,
   ocrIndex,
   onOcrIndex,
+  onReverseOcrOrder,
   ocrFillMission = null,
   ocrBusy,
   ocrProgress,
@@ -828,6 +831,7 @@ export function MissionModal({
                 batchLabelTotal={batchLabelTotal}
                 readyCount={readyCount}
                 onOcrIndex={onOcrIndex}
+                onReverseOcrOrder={onReverseOcrOrder}
                 onRescan={onRescan}
                 onAddAll={onAddAll}
               />
@@ -874,6 +878,11 @@ export function MissionModal({
                         onPrev: () => onOcrIndex(Math.max(0, ocrIndex - 1)),
                         onNext: () =>
                           onOcrIndex(Math.min(readyCount - 1, ocrIndex + 1)),
+                        onReverse:
+                          readyCount > 1 && onReverseOcrOrder
+                            ? onReverseOcrOrder
+                            : undefined,
+                        reverseDisabled: ocrBusy || readyCount < 2,
                       }
                     : undefined
                 }
@@ -1169,6 +1178,7 @@ function OcrUploadBlock({
   batchLabelTotal,
   readyCount,
   onOcrIndex,
+  onReverseOcrOrder,
   onRescan,
   onAddAll,
 }: {
@@ -1193,6 +1203,7 @@ function OcrUploadBlock({
   batchLabelTotal: number
   readyCount: number
   onOcrIndex: (index: number) => void
+  onReverseOcrOrder?: () => void
   onRescan?: () => void
   onAddAll?: () => void
 }) {
@@ -1321,6 +1332,17 @@ function OcrUploadBlock({
               >
                 Next
               </button>
+              {readyCount > 1 && onReverseOcrOrder && (
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={ocrBusy || readyCount < 2}
+                  onClick={onReverseOcrOrder}
+                  title="Reverse image order and mission codes"
+                >
+                  Reverse order
+                </button>
+              )}
             </div>
           )}
 
@@ -1860,6 +1882,8 @@ function MissionForm({
     ready: number
     onPrev: () => void
     onNext: () => void
+    onReverse?: () => void
+    reverseDisabled?: boolean
   }
 }) {
   const onPrimaryRef = useRef(onPrimary)
@@ -1966,6 +1990,17 @@ function MissionForm({
           >
             Next
           </button>
+          {batchNav.onReverse && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={batchNav.reverseDisabled}
+              onClick={batchNav.onReverse}
+              title="Reverse image order and mission codes"
+            >
+              Reverse order
+            </button>
+          )}
         </div>
       )}
 

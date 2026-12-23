@@ -122,6 +122,32 @@ export function missionItemLabel(objectives: MissionObjective[]): string {
   return `${names.length} items`
 }
 
+/** Name to match on the marker. A note replaces the contract-board name. */
+export function packageMarkerName(item: string | undefined, note?: string): string {
+  return note?.trim() || item?.trim() || DEFAULT_PACKAGE_ITEM
+}
+
+/** Contract-board name, when a note has replaced it for the marker. */
+export function packageContractName(item: string | undefined, note?: string): string {
+  const contract = item?.trim() || DEFAULT_PACKAGE_ITEM
+  const marker = note?.trim()
+  return marker && marker !== contract ? contract : ''
+}
+
+/** Marker names for the mission list, falling back to contract-board names. */
+export function missionMarkerLabel(objectives: MissionObjective[]): string {
+  const names = [
+    ...new Set(
+      objectives
+        .map((o) => packageMarkerName(o.item, o.loadNote))
+        .filter((name) => name && name !== DEFAULT_PACKAGE_ITEM),
+    ),
+  ]
+  if (!names.length) return ''
+  if (names.length === 1) return names[0]
+  return `${names.length} items`
+}
+
 /** "1 package" / "3 packages" */
 export function formatPackages(n: number): string {
   const count = Math.max(0, Math.round(n) || 0)

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { actionMarkKey, customStopLabel } from '../lib/routeGroups'
-import { formatPackages } from '../lib/objectives'
+import { formatPackages, packageContractName, packageMarkerName } from '../lib/objectives'
 import { locationLabel } from '../store/catalog'
 import type { Mission, RouteLocationGroup } from '../types'
 
@@ -22,6 +22,7 @@ interface MissionAction {
   locationName: string
   kind: 'pickup' | 'dropoff'
   item: string
+  contractName: string
   count: number
   marked: boolean
 }
@@ -107,6 +108,7 @@ export function MissionPopup({
                   </span>
                   <span className="mission-popup-item-name">
                     {action.item} · {formatPackages(action.count)}
+                    {action.contractName ? ` · ${action.contractName}` : ''}
                   </span>
                   <span className="mission-popup-stop">{action.locationName}</span>
                 </label>
@@ -122,6 +124,7 @@ export function MissionPopup({
                     <span className="mission-popup-kind">{item.kind}</span>
                     <span className="mission-popup-item-name">
                       {item.item} · {formatPackages(item.count)}
+                      {item.contractName ? ` · ${item.contractName}` : ''}
                     </span>
                     <span className="mission-popup-stop">{item.locationName}</span>
                   </div>
@@ -154,7 +157,8 @@ function missionRouteActions(
         actionIndex,
         locationName: group.locationName,
         kind: action.kind,
-        item: action.item || mission.item || 'Package',
+        item: packageMarkerName(action.item || mission.item, markerNoteFor(mission, action.item)),
+        contractName: packageContractName(action.item || mission.item, markerNoteFor(mission, action.item)),
         count: Math.abs(action.cargoDelta),
         marked: doneActions.has(actionMarkKey(groupIndex, actionIndex)),
       })
@@ -163,8 +167,23 @@ function missionRouteActions(
   return actions
 }
 
+function markerNoteFor(mission: Mission, item?: string): string {
+  const wanted = item?.trim()
+  const match = wanted
+    ? mission.objectives.find((objective) => objective.item.trim() === wanted)
+    : mission.objectives[0]
+  return match?.loadNote?.trim() ?? ''
+}
+
 function plannedMissionItems(mission: Mission) {
-  const items: { key: string; kind: string; item: string; count: number; locationName: string }[] = []
+  const items: {
+    key: string
+    kind: string
+    item: string
+    contractName: string
+    count: number
+    locationName: string
+  }[] = []
   const objectives = mission.objectives?.length
     ? mission.objectives
     : [{ id: 'mission', item: mission.item || 'Package', pickups: mission.pickups, dropoffs: mission.dropoffs }]
@@ -174,7 +193,8 @@ function plannedMissionItems(mission: Mission) {
       items.push({
         key: `${objective.id}-in-${index}`,
         kind: 'Load',
-        item,
+        item: packageMarkerName(item, 'loadNote' in objective ? objective.loadNote : undefined),
+        contractName: packageContractName(item, 'loadNote' in objective ? objective.loadNote : undefined),
         count: stop.count,
         locationName: customStopLabel(stop.locationId, locationLabel(stop.locationId), mission.code),
       })
@@ -183,7 +203,8 @@ function plannedMissionItems(mission: Mission) {
       items.push({
         key: `${objective.id}-out-${index}`,
         kind: 'Unload',
-        item,
+        item: packageMarkerName(item, 'loadNote' in objective ? objective.loadNote : undefined),
+        contractName: packageContractName(item, 'loadNote' in objective ? objective.loadNote : undefined),
         count: stop.count,
         locationName: customStopLabel(stop.locationId, locationLabel(stop.locationId), mission.code),
       })

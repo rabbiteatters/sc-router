@@ -14,7 +14,7 @@ import {
   suggestTrackForStop,
   type TrackSuggestion,
 } from '../lib/routeGroups'
-import { formatPackages } from '../lib/objectives'
+import { formatPackages, packageContractName, packageMarkerName } from '../lib/objectives'
 import { getLocation, isCustomLocationId } from '../store/catalog'
 import type { Mission, OptimizedRoute, RouteLocationGroup, RouteStop } from '../types'
 
@@ -383,7 +383,7 @@ export function RouteSummary({
                           code={codeFor(a.missionId)}
                           onOpenMission={openMission}
                         />
-                        {a.item || a.missionName}{' '}
+                        {packageMarkerName(a.item || a.missionName, a.loadNote)}{' '}
                         <span className="route-step-scu">
                           <PackageAmount
                             count={Math.abs(a.cargoDelta)}
@@ -742,7 +742,7 @@ function LoadNote({
       <button
         type="button"
         className={`ghost load-note-toggle${note ? ' has-note' : ''}`}
-        title={note ? `Load position: ${note}` : 'Add a load position note'}
+        title={note ? `Marker name: ${note}` : 'Add the name shown on the marker'}
         onClick={() => setOpen(true)}
       >
         <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden>
@@ -762,8 +762,8 @@ function LoadNote({
         className="load-note-input"
         autoFocus
         maxLength={80}
-        placeholder="Backpack"
-        aria-label="Load position"
+        placeholder="Marker name"
+        aria-label="Marker name"
         list={presets.length ? listId : undefined}
         value={value}
         onChange={(e) => {
@@ -1021,6 +1021,9 @@ function CargoLine({
     onApply: (count: number) => void
   }
 }) {
+  const markerName = packageMarkerName(item, note)
+  const contractName = packageContractName(item, note)
+
   return (
     <div
       className={`route-step-cargo is-${kind}${marked ? ' is-done' : ''}${showLabel ? ' has-label' : ''}`}
@@ -1029,7 +1032,10 @@ function CargoLine({
       <div className="route-step-cargo-body">
         <div className="route-step-cargo-main">
           <MissionCode missionId={missionId} code={code} onOpenMission={onOpenMission} />
-          <span className="route-step-item">{item}</span>
+          <span className="route-step-item" title={contractName ? `Contract: ${contractName}` : undefined}>
+            {markerName}
+          </span>
+          {contractName ? <span className="route-step-contract">{contractName}</span> : null}
           <span className="route-step-scu">
             <PackageAmount count={count} confirmed={confirmed} balanced={balanced} unit />
           </span>
@@ -1045,7 +1051,7 @@ function CargoLine({
         />
         {amend && (
           <AmendPickup
-            label={item}
+            label={markerName}
             planned={amend.planned}
             confirmed={Boolean(confirmed)}
             locked={locked}
@@ -1061,7 +1067,7 @@ function CargoLine({
       <ActionProgress
         kind={kind}
         marked={marked}
-        label={`${code} ${item}`}
+        label={`${code} ${markerName}`}
         disabled={locked}
         boxOnly
         onToggle={onToggle}

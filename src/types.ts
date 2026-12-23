@@ -70,7 +70,10 @@ export interface MissionObjective {
   pickupAuto?: boolean
   /** Same as pickupAuto, for dropoff counts. */
   dropoffAuto?: boolean
-  /** Where these packages are stowed (backpack, seat, hold shelf). */
+  /**
+   * Marker name when it differs from the contract board, or a load-position note.
+   * A filled note is shown as the package name on the route.
+   */
   loadNote?: string
 }
 

@@ -33,7 +33,7 @@ interface Props {
   showLegs: boolean
 }
 
-type LabelKind = 'leg' | 'stop' | 'place'
+type LabelKind = 'leg' | 'stop' | 'place' | 'zone'
 
 const COLOR = {
   mint: '#4ecf7e',
@@ -409,7 +409,7 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
     const pinned = (item: (typeof labels)[number]) => item.tone === 'current' || item.tone === 'next'
     const drawLabel = (item: (typeof labels)[number], force: boolean) => {
       if (used >= MAX_LABELS) return
-      if (item.kind === 'leg' ? !showLabels.legs : !showLabels.names) return
+      if (item.kind === 'leg' || item.kind === 'zone' ? !showLabels.legs : !showLabels.names) return
       if (cueScreen && item.cue === 'stop' && showLabels.names) return
       if (cueScreen && item.cue === 'leg' && showLabels.legs && nextCue?.distance) return
       if (!facing(item.pos)) return
@@ -422,7 +422,7 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
       const scale = textScale()
       const labelPx = LABEL_PX * scale
       const tw = item.text.length * LABEL_CHAR_PX * scale + 10 * scale
-      const x0 = item.kind === 'leg' ? sx - tw / 2 : sx + (item.kind === 'stop' ? 17 : 6) * scale
+      const x0 = item.kind === 'leg' || item.kind === 'zone' ? sx - tw / 2 : sx + (item.kind === 'stop' ? 17 : 6) * scale
       let y0 = sy - labelPx / 2
       if (item.tone === 'next') {
         const clash = taken.some((b) => x0 < b[2] && x0 + tw > b[0] && y0 < b[3] && y0 + labelPx > b[1])
@@ -604,6 +604,54 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
     const nextPath = next.paths.find((path) => path.role === 'next')
     if (nextPath) showPathDots(nextPath.points.map(vec), COLOR.amber)
 
+    for (const shell of next.shells) {
+      const radius = Math.max(shell.radius, 0.05)
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(radius, 48, 32),
+        new THREE.MeshBasicMaterial({
+          color: COLOR.amber,
+          transparent: true,
+          opacity: shell.role === 'zone' ? 0.2 : 0.08,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      )
+      mesh.position.copy(vec(shell.center))
+      mesh.renderOrder = 2
+      content.add(mesh)
+      for (const axis of ['xy', 'xz', 'yz'] as const) {
+        const pts: THREE.Vector3[] = []
+        for (let i = 0; i <= 96; i++) {
+          const t = (i / 96) * Math.PI * 2
+          const c = Math.cos(t) * radius
+          const s = Math.sin(t) * radius
+          pts.push(
+            axis === 'xy'
+              ? new THREE.Vector3(c, s, 0)
+              : axis === 'xz'
+                ? new THREE.Vector3(c, 0, s)
+                : new THREE.Vector3(0, c, s),
+          )
+        }
+        const ring = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({
+            color: COLOR.amber,
+            transparent: true,
+            opacity: shell.role === 'zone' ? 0.9 : 0.45,
+          }),
+        )
+        ring.position.copy(mesh.position)
+        content.add(ring)
+      }
+      picks.push({
+        pos: vec(shell.center).add(new THREE.Vector3(0, radius, 0)),
+        text: shell.tip,
+        weight: 2,
+        key: `zone:${shell.tip}`,
+      })
+    }
+
     for (const ring of next.rings) {
       const axis = vec(ring.axis).normalize()
       const helper = Math.abs(axis.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)
@@ -620,19 +668,52 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
         if (r) pt.setLength(r + lift * 0.6)
         pts.push(pt)
       }
+      const zone = ring.role === 'zone'
       const geo = new THREE.BufferGeometry().setFromPoints(pts)
       const line = new THREE.Line(
         geo,
         new THREE.LineDashedMaterial({
-          color: COLOR.amber,
+          color: zone ? COLOR.mint : COLOR.amber,
           dashSize: Math.max(0.2, ring.radius * 0.03),
           gapSize: Math.max(0.15, ring.radius * 0.02),
           transparent: true,
-          opacity: 0.85,
+          opacity: zone ? 0.95 : 0.85,
         }),
       )
       line.computeLineDistances()
       content.add(line)
+      if (ring.band && ring.band > 0 && pts.length > 2) {
+        const curve = new THREE.CatmullRomCurve3(pts, true)
+        const tube = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 128, ring.band, 6, true),
+          new THREE.MeshBasicMaterial({
+            color: COLOR.amber,
+            transparent: true,
+            opacity: 0.22,
+            depthWrite: false,
+          }),
+        )
+        tube.renderOrder = 2
+        content.add(tube)
+      }
+      if (ring.tip) {
+        picks.push({ pos: pts[0], text: ring.tip, weight: 2, key: `zone:${ring.tip}` })
+      }
+    }
+
+    for (const zone of next.zones) {
+      if (zone.points.length < 2) continue
+      const pts = zone.points.map((p) => {
+        const v = vec(p)
+        if (r) v.setLength(r + lift * 0.8)
+        return v
+      })
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: COLOR.mint, transparent: true, opacity: 0.95 }),
+      )
+      content.add(line)
+      if (zone.tip) picks.push({ pos: pts[Math.floor(pts.length / 2)], text: zone.tip, weight: 3, key: `zone:${zone.tip}` })
     }
 
     const addBadge = (
@@ -704,9 +785,33 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
         tone: path.role === 'current' || path.role === 'next' ? path.role : undefined,
         cue: path.role === 'next' ? ('leg' as const) : undefined,
       }))
+    const zoneLabels: typeof labels = []
+    for (const shell of next.shells) {
+      zoneLabels.push({
+        pos: vec(shell.center).add(new THREE.Vector3(0, shell.radius * 1.08, 0)),
+        text: shell.label,
+        kind: 'zone',
+      })
+    }
+    for (const ring of next.rings) {
+      if (!ring.label) continue
+      const axis = vec(ring.axis).normalize()
+      const helper = Math.abs(axis.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)
+      const e1 = axis.clone().cross(helper).normalize()
+      const pos = vec(ring.center).addScaledVector(e1, ring.radius)
+      if (r) pos.setLength(r + lift)
+      zoneLabels.push({ pos, text: ring.label, kind: 'zone' })
+    }
+    for (const zone of next.zones) {
+      if (!zone.label || zone.points.length < 2) continue
+      const pos = vec(zone.points[Math.floor(zone.points.length / 2)])
+      if (r) pos.setLength(r + lift)
+      zoneLabels.push({ pos, text: zone.label, kind: 'zone' })
+    }
     const stopNames = new Set(next.stops.map((s) => s.name))
     labels = [
       ...legLabels,
+      ...zoneLabels,
       ...stopLabels,
       ...next.points
         .filter((p) => !stopNames.has(p.name))

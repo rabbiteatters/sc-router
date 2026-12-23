@@ -267,7 +267,7 @@ function solve3(m: number[][], b: Vec3): Vec3 | null {
 }
 
 /** Readings are rounded and taken somewhere around the reference outpost. */
-const READING_TOLERANCE_KM = 0.6
+export const READING_TOLERANCE_KM = 0.6
 /** Typical error of one reading: HUD rounding plus where you stand at the outpost. */
 const READING_SIGMA_KM = 0.15
 /** 1 km of height off the fitted sphere weighs like a 0.1 km reading error. */
@@ -395,6 +395,120 @@ export function nudgeOnSurface(p: GmPoint, sphere: BodySphere, km: number, turn:
   const t = turn * Math.PI * 2
   const moved = add(v, add(scale(e1, km * Math.cos(t)), scale(e2, km * Math.sin(t))))
   return toGm(scale(unit(moved), sphere.radiusKm), sphere.center)
+}
+
+/** Sphere of places a distance reading allows when the body has no surface. */
+export function readingSphere(reading: PlaceReading): { center: GmPoint; radiusKm: number } | null {
+  const from = getLocation(reading.fromId)
+  if (!from || from.unplaced || !(reading.km >= 0)) return null
+  return { center: { x: from.x, y: from.y, z: from.z }, radiusKm: reading.km }
+}
+
+/** Circle where two reading spheres meet, or null when they miss. */
+export function spheresCross(
+  a: { center: GmPoint; radiusKm: number },
+  b: { center: GmPoint; radiusKm: number },
+): ReadingRing | null {
+  const delta: Vec3 = [
+    (b.center.x - a.center.x) * KM_PER_GM,
+    (b.center.y - a.center.y) * KM_PER_GM,
+    (b.center.z - a.center.z) * KM_PER_GM,
+  ]
+  const d = len(delta)
+  if (d < 1e-6) return null
+  if (d > a.radiusKm + b.radiusKm || d < Math.abs(a.radiusKm - b.radiusKm)) return null
+  const along = (a.radiusKm * a.radiusKm - b.radiusKm * b.radiusKm + d * d) / (2 * d)
+  const h2 = a.radiusKm * a.radiusKm - along * along
+  if (h2 < 0) return null
+  const axis = unit(delta)
+  return {
+    center: toGm(scale(axis, along), a.center),
+    axis,
+    radiusKm: Math.sqrt(h2),
+  }
+}
+
+/** Points where a ring meets a sphere. */
+export function ringHitsSphere(
+  ring: ReadingRing,
+  center: GmPoint,
+  radiusKm: number,
+): GmPoint[] {
+  const samples = pointsOnRing(ring, 180)
+  const hits: GmPoint[] = []
+  for (let i = 0; i < samples.length; i++) {
+    const prev = samples[(i + samples.length - 1) % samples.length]
+    const next = samples[(i + 1) % samples.length]
+    const err = (p: GmPoint) => Math.abs(distKm(p, center) - radiusKm)
+    if (err(samples[i]) <= err(prev) && err(samples[i]) <= err(next) && err(samples[i]) < 1.5) {
+      if (hits.some((h) => distKm(h, samples[i]) < 1)) continue
+      hits.push(samples[i])
+    }
+  }
+  return hits
+}
+
+/** Points spaced around a reading ring. */
+export function pointsOnRing(ring: ReadingRing, steps: number): GmPoint[] {
+  const [e1, e2] = basis(ring.axis)
+  const out: GmPoint[] = []
+  for (let i = 0; i < steps; i++) {
+    const t = (i / steps) * Math.PI * 2
+    const c = Math.cos(t)
+    const s = Math.sin(t)
+    out.push({
+      x: ring.center.x + ((e1[0] * c + e2[0] * s) * ring.radiusKm) / KM_PER_GM,
+      y: ring.center.y + ((e1[1] * c + e2[1] * s) * ring.radiusKm) / KM_PER_GM,
+      z: ring.center.z + ((e1[2] * c + e2[2] * s) * ring.radiusKm) / KM_PER_GM,
+    })
+  }
+  return out
+}
+
+function distKm(a: GmPoint, b: GmPoint): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) * KM_PER_GM
+}
+
+/**
+ * Arcs on the surface that still fit every reading, within the reading tolerance.
+ * One reading returns the whole ring; more readings keep only the overlap.
+ */
+export function surfaceZoneArcs(
+  readings: PlaceReading[],
+  sphere: BodySphere,
+  toleranceKm = READING_TOLERANCE_KM,
+): GmPoint[][] {
+  const refs = readings
+    .map((r) => ({ r, loc: getLocation(r.fromId) }))
+    .filter((x): x is { r: PlaceReading; loc: Location } => Boolean(x.loc && !x.loc.unplaced && x.r.km >= 0))
+  if (!refs.length) return []
+  const rings = refs
+    .map(({ r }) => readingRing(r, sphere))
+    .filter((ring): ring is ReadingRing => Boolean(ring && ring.radiusKm > 0))
+  if (!rings.length) return []
+  const guide = rings.reduce((a, b) => (b.radiusKm < a.radiusKm ? b : a))
+  const steps = 360
+  const samples = pointsOnRing(guide, steps)
+  const fits = samples.map((p) =>
+    refs.every(({ r, loc }) => Math.abs(distKm(p, loc) - r.km) <= toleranceKm),
+  )
+  if (fits.every(Boolean)) return [samples]
+  const arcs: GmPoint[][] = []
+  let current: GmPoint[] = []
+  const flush = () => {
+    if (current.length >= 2) arcs.push(current)
+    current = []
+  }
+  // Start after a gap so an arc that crosses the sample seam stays one piece.
+  let start = fits.findIndex((ok) => !ok)
+  if (start < 0) return [samples]
+  for (let n = 1; n <= steps; n++) {
+    const i = (start + n) % steps
+    if (fits[i]) current.push(samples[i])
+    else flush()
+  }
+  flush()
+  return arcs
 }
 
 /** Point on a ring closest to `near`, for a one-reading estimate. */
