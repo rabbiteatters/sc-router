@@ -139,7 +139,7 @@ import {
   followingDoneIndices,
   groupRouteByLocation,
   missionTagStates,
-  customStopLabel,
+  missionCustomStopLabel,
   labelCustomGroupNames,
   leadingDoneCount,
   remapActionMarks,
@@ -157,7 +157,6 @@ import {
   getAllLocations,
   getCatalog,
   getLocation,
-  locationLabel,
 } from './store/catalog'
 import type { DeliveryType, Mission, OptimizedRoute, PlaceReading, RouteStop } from './types'
 import './App.css'
@@ -3000,14 +2999,14 @@ export default function App() {
                         <span className="lbl">In</span>
                         <StopLocationList
                           stops={m.pickups}
-                          getName={(id) => customStopLabel(id, locationLabel(id), m.code)}
+                          getName={(id) => missionCustomStopLabel(m, id)}
                         />
                       </p>
                       <p className="stops-line stops-compact">
                         <span className="lbl">Out</span>
                         <StopLocationList
                           stops={m.dropoffs}
-                          getName={(id) => customStopLabel(id, locationLabel(id), m.code)}
+                          getName={(id) => missionCustomStopLabel(m, id)}
                         />
                       </p>
                       {m.objectives.some((o) => o.loadNote?.trim()) && (

@@ -1098,6 +1098,11 @@
   gap: 0.45rem;
 }
 
+.objective-add-campsite {
+  align-self: flex-start;
+  margin: -0.35rem 0 0.7rem;
+}
+
 .loc-picker {
   position: relative;
   z-index: 1;

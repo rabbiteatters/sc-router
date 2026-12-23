@@ -5,7 +5,7 @@
 import { getAllLocations, getLocation, isCustomLocationId } from '../store/catalog'
 import { missionCustomStopIds, missionPlaceFix } from './missionPlaces'
 import { formatApproxDistance } from './optimizer'
-import { customStopLabel } from './routeGroups'
+import { customStopLabel, missionCustomStopLabel } from './routeGroups'
 import {
   READING_TOLERANCE_KM,
   bodySphere,
@@ -305,7 +305,10 @@ function bodyScene(
       const fixKey = fix.body ? `${fix.system ?? ''}|${fix.body}` : bodyKeyOf(id)
       if (fixKey !== key) continue
       const readings = m.places?.[id]?.readings ?? []
-      const name = customStopLabel(id, getLocation(id)?.name ?? 'Unknown stop', missionCodeForStop(missions, id))
+      const owner = missions.find((m) => missionCustomStopIds(m).includes(id))
+      const name = owner
+        ? missionCustomStopLabel(owner, id)
+        : customStopLabel(id, getLocation(id)?.name ?? 'Unknown stop', missionCodeForStop(missions, id))
       if (fix.sphere) {
         for (const r of readings) {
           const ring = readingRing(r, fix.sphere)

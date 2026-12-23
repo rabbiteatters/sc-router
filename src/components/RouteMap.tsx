@@ -7,7 +7,7 @@ import {
   SYSTEM_VIEW,
 } from '../lib/mapData'
 import { missionCustomStopIds, missionPlaceFix, type MissionPlaceFix } from '../lib/missionPlaces'
-import { customStopLabel } from '../lib/routeGroups'
+import { missionCustomStopLabel } from '../lib/routeGroups'
 import { isMissionEnabled } from '../lib/spread'
 import type { MapFocus, MapFocusMode, MapTravel } from './MapScene'
 import type { Location, Mission, PlaceReading, RouteLocationGroup } from '../types'
@@ -133,7 +133,7 @@ export function RouteMap({
         missionCustomStopIds(m).map((id) => ({
           mission: m,
           id,
-          name: customStopLabel(id, getLocation(id)?.name ?? id, m.code),
+          name: missionCustomStopLabel(m, id),
           stopNumber: routeGroups.findIndex((g) => g.locationId === id) + 1,
           fix: missionPlaceFix(m, id),
         })),
@@ -291,7 +291,7 @@ export function MissingPositions({
         missionCustomStopIds(m).map((id) => ({
           mission: m,
           id,
-          name: customStopLabel(id, getLocation(id)?.name ?? id, m.code),
+          name: missionCustomStopLabel(m, id),
           stopNumber: routeGroups.findIndex((g) => g.locationId === id) + 1,
           fix: missionPlaceFix(m, id),
         })),
@@ -320,7 +320,7 @@ export function MissingPositions({
       <h3>Missing positions</h3>
       <p className="hint">
         Campsites and other unlisted stops start as a guess near the contract&rsquo;s other
-        stops, so legs to them are marked ≈. Each contract&rsquo;s campsite is its own place.
+        stops, so legs to them are marked ≈. Each campsite is its own place, including several on one contract.
         Track that contract, then at a known place read the distance to the stop&rsquo;s
         marker in your HUD and add it here. Two readings from different places usually pin
         it down; a third settles a tie.

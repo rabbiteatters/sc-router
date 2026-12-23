@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
-import { actionMarkKey, customStopLabel } from '../lib/routeGroups'
+import { actionMarkKey, missionCustomStopLabel } from '../lib/routeGroups'
 import { formatPackages, packageContractName, packageMarkerName } from '../lib/objectives'
-import { locationLabel } from '../store/catalog'
 import type { Mission, RouteLocationGroup } from '../types'
 
 interface Props {
@@ -196,7 +195,7 @@ function plannedMissionItems(mission: Mission) {
         item: packageMarkerName(item, 'loadNote' in objective ? objective.loadNote : undefined),
         contractName: packageContractName(item, 'loadNote' in objective ? objective.loadNote : undefined),
         count: stop.count,
-        locationName: customStopLabel(stop.locationId, locationLabel(stop.locationId), mission.code),
+        locationName: missionCustomStopLabel(mission, stop.locationId),
       })
     })
     objective.dropoffs.forEach((stop, index) => {
@@ -206,7 +205,7 @@ function plannedMissionItems(mission: Mission) {
         item: packageMarkerName(item, 'loadNote' in objective ? objective.loadNote : undefined),
         contractName: packageContractName(item, 'loadNote' in objective ? objective.loadNote : undefined),
         count: stop.count,
-        locationName: customStopLabel(stop.locationId, locationLabel(stop.locationId), mission.code),
+        locationName: missionCustomStopLabel(mission, stop.locationId),
       })
     })
   }

@@ -5,7 +5,10 @@
 import { createWorker, PSM } from 'tesseract.js'
 import {
   createLocationResolveCtx,
+  customStopInstance,
   editDistance,
+  isCustomLocationId,
+  parseCustomLocationId,
   resolveContractLocation,
   type HaulMatchContext,
 } from '../store/catalog'
@@ -284,9 +287,10 @@ function parsePackageContract(texts: OcrRegionTexts): Mission | null {
     parseDeliveryType(contract?.deliveryType ?? ''),
     inferDeliveryType(0, 0, rawTitle),
   ].filter((t, i, all): t is DeliveryType => Boolean(t) && all.indexOf(t) === i)
+  const shape = declaredStopShape(rawTitle || full, full, contract, legs.length)
   let best: ResolvedLegs | null = null
   for (const type of candidates) {
-    const resolved = resolveLegs(legs, type)
+    const resolved = resolveLegs(legs, type, shape)
     if (!best || resolved.placed > best.placed) best = resolved
   }
   if (!best?.objectives.length) return null
@@ -325,8 +329,101 @@ type ResolvedLegs = {
   placed: number
 }
 
+type StopShape = {
+  pickups?: number
+  dropoffs?: number
+  multiPickups: boolean
+  multiDropoffs: boolean
+}
+
+/** Stop counts the contract declares, so repeated “Campsite” lines can be split or kept together. */
+function declaredStopShape(
+  title: string,
+  full: string,
+  contract: ContractTitleMatch | null,
+  legCount: number,
+): StopShape {
+  const text = `${title}\n${full}`
+  const templates = contract?.templates ?? []
+  let pickups = declaredCount(
+    templates.map((t) => t.pickups),
+    legCount,
+  )
+  let dropoffs = declaredCount(
+    templates.map((t) => t.dropoffs),
+    legCount,
+  )
+  const multiTo = text.match(/MULTI-TO-(\d)/i)
+  if (dropoffs == null && multiTo && Number(multiTo[1]) > 1) dropoffs = Number(multiTo[1])
+  if (dropoffs == null && /three different destinations/i.test(text)) dropoffs = 3
+  if (/MULTI-TO-MULTI/i.test(text)) {
+    pickups = pickups ?? undefined
+    dropoffs = dropoffs ?? undefined
+  }
+  return {
+    pickups,
+    dropoffs,
+    multiPickups: (pickups ?? 0) > 1 || /PICKUP LOCATIONS|multiple points/i.test(text),
+    multiDropoffs: (dropoffs ?? 0) > 1 || /DROPOFF LOCATIONS|different destinations/i.test(text),
+  }
+}
+
+function declaredCount(counts: number[], legCount: number): number | undefined {
+  const valid = counts.filter((n) => Number.isFinite(n) && n > 0)
+  if (!valid.length) return undefined
+  const unique = [...new Set(valid)]
+  if (unique.length === 1) return unique[0]
+  return Math.min(Math.max(legCount, 1), Math.max(...unique))
+}
+
+type ResolvedLeg = { leg: PackageLeg; pickup: Location; dropoff: Location }
+
+/**
+ * The game names every procedural campsite “Campsite”. On a multi-stop side,
+ * repeated unlisted names are separate places unless the contract’s stop count
+ * only fits when some of those lines share a place.
+ */
+function separateRepeatedCustomStops(rows: ResolvedLeg[], side: 'pickup' | 'dropoff', shape: StopShape) {
+  const declared = side === 'pickup' ? shape.pickups : shape.dropoffs
+  const multi = side === 'pickup' ? shape.multiPickups : shape.multiDropoffs
+  if (!multi && !(declared && declared > 1)) return
+  const catalog = new Set(
+    rows.map((row) => row[side].id).filter((id) => !isCustomLocationId(id)),
+  )
+  const customRows = rows.filter((row) => isCustomLocationId(row[side].id))
+  if (!customRows.length) return
+  const bases: string[] = []
+  const rowsByBase = new Map<string, ResolvedLeg[]>()
+  for (const row of customRows) {
+    const base = parseCustomLocationId(row[side].id).base
+    const list = rowsByBase.get(base)
+    if (list) list.push(row)
+    else {
+      bases.push(base)
+      rowsByBase.set(base, [row])
+    }
+  }
+  let slotsLeft = declared && declared > 1 ? Math.max(1, declared - catalog.size) : customRows.length
+  for (const base of bases) {
+    const list = rowsByBase.get(base) ?? []
+    const instances = Math.min(list.length, Math.max(1, slotsLeft))
+    const places: Location[] = []
+    list.forEach((row, index) => {
+      const loc = row[side]
+      if (index < instances) {
+        const next = index === 0 ? loc : customStopInstance(loc, index + 1)
+        places.push(next)
+        row[side] = next
+        return
+      }
+      row[side] = places[0] ?? loc
+    })
+    slotsLeft = Math.max(0, slotsLeft - instances)
+  }
+}
+
 /** One objective per package route; repeated legs add to the count. */
-function resolveLegs(legs: PackageLeg[], deliveryType: DeliveryType): ResolvedLegs {
+function resolveLegs(legs: PackageLeg[], deliveryType: DeliveryType, shape: StopShape): ResolvedLegs {
   const scope = haulScopeOf(deliveryType)
   const anchors: Location[] = []
   const matchFor = (): HaulMatchContext => ({ scope, anchors: [...anchors] })
@@ -337,12 +434,26 @@ function resolveLegs(legs: PackageLeg[], deliveryType: DeliveryType): ResolvedLe
     return loc
   }
 
-  const objectives = new Map<string, MissionObjective>()
-  let placed = 0
+  const rows: ResolvedLeg[] = []
   for (const leg of legs) {
     const pickup = resolve(leg.pickupRaw)
     const dropoff = resolve(leg.dropoffRaw)
     if (!pickup || !dropoff || pickup.id === dropoff.id) continue
+    rows.push({ leg, pickup, dropoff })
+  }
+  separateRepeatedCustomStops(rows, 'pickup', shape)
+  separateRepeatedCustomStops(rows, 'dropoff', shape)
+  anchors.length = 0
+  for (const row of rows) {
+    if (!anchors.some((a) => a.id === row.pickup.id)) anchors.push(row.pickup)
+    if (!anchors.some((a) => a.id === row.dropoff.id)) anchors.push(row.dropoff)
+  }
+
+  const objectives = new Map<string, MissionObjective>()
+  let placed = 0
+  for (const row of rows) {
+    const { leg, pickup, dropoff } = row
+    if (pickup.id === dropoff.id) continue
     placed += 1
     const item = leg.item || DEFAULT_PACKAGE_ITEM
     const key = `${item.toLowerCase()}|${pickup.id}|${dropoff.id}`

@@ -60,13 +60,16 @@ let state: CatalogState = {
 
 const listeners = new Set<Listener>()
 const customLocations = new Map<string, Location>()
+/** New object on every emit so subscribers see custom-stop changes, not only catalog loads. */
+let snapshot: CatalogState = state
 
 function emit() {
+  snapshot = { ...state }
   for (const l of listeners) l()
 }
 
 export function getCatalog(): CatalogState {
-  return state
+  return snapshot
 }
 
 export function subscribeCatalog(listener: Listener): () => void {
@@ -91,8 +94,8 @@ export function getLocation(id: string): Location | undefined {
 export function resolveStoredLocation(id: string): Location | undefined {
   const known = getLocation(id)
   if (known && !known.id.startsWith('custom-')) return known
-  const [base, scope] = id.split(CUSTOM_SCOPE_SEP)
-  const words = base
+  const parsed = parseCustomLocationId(id)
+  const words = parsed.base
     .replace(/^custom-/, '')
     .replace(/-/g, ' ')
     .replace(/\bat the$/, '')
@@ -103,9 +106,10 @@ export function resolveStoredLocation(id: string): Location | undefined {
   if (hit && !hit.id.startsWith('custom-')) return hit
   if (known) return known
   if (!words) return undefined
-  if (!scope) return ensureLocation(words)
+  if (!parsed.scope && parsed.instance <= 1) return ensureLocation(words)
   const guess = ensureLocation(words)
-  const scoped: Location = { ...guess, id, aliases: [words], unplaced: true }
+  const shortName = parsed.instance > 1 ? `${guess.name} ${parsed.instance}` : guess.shortName
+  const scoped: Location = { ...guess, id, shortName, aliases: [words], unplaced: true }
   customLocations.set(id, scoped)
   return scoped
 }
@@ -113,8 +117,29 @@ export function resolveStoredLocation(id: string): Location | undefined {
 /** Joins a custom stop id to the mission that owns it: custom-campsite~1a2b3c. */
 export const CUSTOM_SCOPE_SEP = '~'
 
+/** Second and later same-named stops on one contract: custom-campsite~n2. */
+const CUSTOM_INSTANCE_RE = /^n(\d+)$/
+
 export function isCustomLocationId(id: string): boolean {
   return id.startsWith('custom-')
+}
+
+export function parseCustomLocationId(id: string): { base: string; instance: number; scope: string } {
+  const [base = id, ...parts] = id.split(CUSTOM_SCOPE_SEP)
+  let instance = 1
+  let scope = ''
+  for (const part of parts) {
+    const match = CUSTOM_INSTANCE_RE.exec(part)
+    if (match) instance = Math.max(1, Number(match[1]) || 1)
+    else if (part) scope = part
+  }
+  return { base, instance, scope }
+}
+
+function formatCustomLocationId(base: string, instance: number, scope?: string): string {
+  const inst = instance > 1 ? `${CUSTOM_SCOPE_SEP}n${instance}` : ''
+  const own = scope ? `${CUSTOM_SCOPE_SEP}${scope}` : ''
+  return `${base}${inst}${own}`
 }
 
 function customScopeTag(missionId: string): string {
@@ -123,21 +148,78 @@ function customScopeTag(missionId: string): string {
 
 /** Custom stop id unique to one mission, e.g. two contracts' different campsites. */
 export function scopedCustomId(id: string, missionId: string): string {
-  if (!isCustomLocationId(id) || id.includes(CUSTOM_SCOPE_SEP)) return id
-  return `${id}${CUSTOM_SCOPE_SEP}${customScopeTag(missionId)}`
+  if (!isCustomLocationId(id)) return id
+  const parsed = parseCustomLocationId(id)
+  if (parsed.scope) return id
+  return formatCustomLocationId(parsed.base, parsed.instance, customScopeTag(missionId))
 }
 
 /** Give this mission its own custom stop id when another mission already owns `id`. */
 export function rescopeCustomId(id: string, missionId: string, taken: ReadonlySet<string>): string {
-  const base = id.split(CUSTOM_SCOPE_SEP)[0] || id
+  const parsed = parseCustomLocationId(id)
   const tag = customScopeTag(missionId)
-  let next = `${base}${CUSTOM_SCOPE_SEP}${tag}`
+  let next = formatCustomLocationId(parsed.base, parsed.instance, tag)
   if (!taken.has(next)) return next
   const full = missionId.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'm'
-  next = `${base}${CUSTOM_SCOPE_SEP}${full}`
+  next = formatCustomLocationId(parsed.base, parsed.instance, full)
   let n = 2
-  while (taken.has(next)) next = `${base}${CUSTOM_SCOPE_SEP}${full}${n++}`
+  while (taken.has(next)) next = formatCustomLocationId(parsed.base, parsed.instance, `${full}${n++}`)
   return next
+}
+
+function placeUnlistedNear(
+  loc: Location,
+  hint?: { system?: string; body?: string },
+): Location {
+  if (!hint?.system || !isCustomLocationId(loc.id) || !loc.unplaced) return loc
+  if (loc.system === hint.system && (!hint.body || loc.body === hint.body)) return loc
+  const next: Location = { ...loc, system: hint.system, body: hint.body ?? loc.body }
+  customLocations.set(loc.id, next)
+  emit()
+  return next
+}
+
+/** Another stop with the same unlisted name, kept separate from the first. */
+export function customStopInstance(
+  loc: Location,
+  instance: number,
+  hint?: { system?: string; body?: string },
+): Location {
+  if (instance <= 1 || !isCustomLocationId(loc.id)) return placeUnlistedNear(loc, hint)
+  const parsed = parseCustomLocationId(loc.id)
+  const id = formatCustomLocationId(parsed.base, instance, parsed.scope)
+  const existing = customLocations.get(id)
+  if (existing) return placeUnlistedNear(existing, hint)
+  const next: Location = {
+    ...loc,
+    id,
+    shortName: `${loc.name} ${instance}`,
+    unplaced: true,
+    ...(hint?.system ? { system: hint.system } : {}),
+    ...(hint?.body ? { body: hint.body } : {}),
+  }
+  customLocations.set(id, next)
+  emit()
+  return next
+}
+
+/** Next unused same-named unlisted stop for the ids already on this contract. */
+export function nextCustomStop(
+  name: string,
+  usedIds: readonly string[],
+  hint?: { system?: string; body?: string },
+): Location {
+  const seed = ensureLocation(name)
+  const base = parseCustomLocationId(seed.id).base
+  let max = 0
+  for (const id of usedIds) {
+    if (!isCustomLocationId(id)) continue
+    const parsed = parseCustomLocationId(id)
+    if (parsed.base !== base) continue
+    max = Math.max(max, parsed.instance)
+  }
+  if (max === 0) return placeUnlistedNear(seed, hint)
+  return customStopInstance(seed, max + 1, hint)
 }
 
 /**

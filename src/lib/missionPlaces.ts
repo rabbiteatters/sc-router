@@ -6,7 +6,7 @@ import {
   rescopeCustomId,
   scopedCustomId,
 } from '../store/catalog'
-import { customStopLabel } from './routeGroups'
+import { missionCustomStopLabel } from './routeGroups'
 import {
   bodySphere,
   nearestOnRing,
@@ -192,7 +192,7 @@ export function placeMissionStops(missions: Mission[]): string {
     const near = centroid(anchors)
     for (const id of ids) {
       const loc = getLocation(id)
-      if (loc) nameCustomLocation(id, customStopLabel(id, loc.name, m.code))
+      if (loc) nameCustomLocation(id, missionCustomStopLabel(m, id))
       const fix = missionPlaceFix(m, id)
       const system = fix.system ?? home?.system
       const body = fix.body ?? home?.body ?? 'Unknown'

@@ -1,5 +1,5 @@
 import { formatPackages, stopIsAutoBalance } from './objectives'
-import { getLocation, isCustomLocationId } from '../store/catalog'
+import { getLocation, isCustomLocationId, parseCustomLocationId } from '../store/catalog'
 import type { Mission, MissionObjective, OptimizedRoute, RouteLocationGroup, RouteStop, StopKind } from '../types'
 
 const isUnplaced = (id: string) => getLocation(id)?.unplaced === true
@@ -33,22 +33,81 @@ export function groupRouteByLocation(stops: RouteStop[]): RouteLocationGroup[] {
 }
 
 /** Campsites and other unlisted stops share a name, so show which contract owns each one. */
-export function customStopLabel(locationId: string, name: string, missionCode?: string): string {
-  if (!missionCode || !isCustomLocationId(locationId)) return name
+export function customStopLabel(
+  locationId: string,
+  name: string,
+  missionCode?: string,
+  ordinal?: number,
+): string {
+  if (!isCustomLocationId(locationId)) return name
+  const numbered =
+    ordinal && ordinal > 0 && !/\s\d+$/.test(name.trim()) ? `${name} ${ordinal}` : name
+  if (!missionCode) return numbered
   const suffix = ` · ${missionCode}`
-  return name.endsWith(suffix) ? name : `${name}${suffix}`
+  return numbered.endsWith(suffix) ? numbered : `${numbered}${suffix}`
+}
+
+function missionCustomIds(mission: {
+  pickups?: readonly { locationId: string }[]
+  dropoffs?: readonly { locationId: string }[]
+  objectives?: readonly {
+    pickups: readonly { locationId: string }[]
+    dropoffs: readonly { locationId: string }[]
+  }[]
+}): string[] {
+  const ids = [
+    ...(mission.pickups ?? []),
+    ...(mission.dropoffs ?? []),
+    ...(mission.objectives ?? []).flatMap((o) => [...o.pickups, ...o.dropoffs]),
+  ]
+    .map((s) => s.locationId)
+    .filter(isCustomLocationId)
+  return [...new Set(ids)]
+}
+
+/** 1-based index when this contract has more than one unlisted stop with the same name. */
+export function customStopOrdinal(
+  mission: Parameters<typeof missionCustomIds>[0],
+  locationId: string,
+): number | undefined {
+  if (!isCustomLocationId(locationId)) return undefined
+  const name = getLocation(locationId)?.name
+  if (!name) return undefined
+  const same = missionCustomIds(mission).filter((id) => getLocation(id)?.name === name)
+  if (same.length < 2) return undefined
+  const instances = same.map((id) => parseCustomLocationId(id).instance)
+  if (new Set(instances).size === instances.length) {
+    return parseCustomLocationId(locationId).instance
+  }
+  const index = same.indexOf(locationId)
+  return index >= 0 ? index + 1 : undefined
+}
+
+export function missionCustomStopLabel(
+  mission: Parameters<typeof missionCustomIds>[0] & { code: string },
+  locationId: string,
+): string {
+  const loc = getLocation(locationId)
+  const name = loc?.name ?? locationId
+  if (!isCustomLocationId(locationId)) return loc?.shortName ?? name
+  return customStopLabel(locationId, name, mission.code, customStopOrdinal(mission, locationId))
 }
 
 export function labelCustomGroupNames(
   groups: RouteLocationGroup[],
-  missions: readonly { id: string; code: string }[],
+  missions: readonly ({ id: string; code: string } & Parameters<typeof missionCustomIds>[0])[],
 ): RouteLocationGroup[] {
-  const codeById = new Map(missions.map((m) => [m.id, m.code]))
+  const byId = new Map(missions.map((m) => [m.id, m]))
   return groups.map((group) => {
     if (!isCustomLocationId(group.locationId)) return group
-    const code = codeById.get(group.actions[0]?.missionId ?? '')
+    const mission = byId.get(group.actions[0]?.missionId ?? '')
     const base = getLocation(group.locationId)?.name ?? group.locationName
-    const locationName = customStopLabel(group.locationId, base, code)
+    const locationName = customStopLabel(
+      group.locationId,
+      base,
+      mission?.code,
+      mission ? customStopOrdinal(mission, group.locationId) : undefined,
+    )
     return locationName === group.locationName ? group : { ...group, locationName }
   })
 }

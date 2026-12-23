@@ -16,7 +16,8 @@ import {
   sideAutoBalance,
   type DraftObjective,
 } from '../lib/objectives'
-import { locationLabel } from '../store/catalog'
+import { customStopLabel, customStopOrdinal } from '../lib/routeGroups'
+import { getLocation, isCustomLocationId, locationLabel, nextCustomStop } from '../store/catalog'
 import type { Location, MissionObjective } from '../types'
 import { ItemPicker } from './ItemPicker'
 import { LocationPicker } from './LocationPicker'
@@ -53,6 +54,37 @@ export function ObjectivesEditor({
     deliveryType,
     scopeAnchors,
   )
+  const draftStopIds = list.flatMap((obj) =>
+    [...obj.pickups, ...obj.dropoffs].map((stop) => stop.locationId),
+  )
+  const draftMission = {
+    code: '',
+    pickups: list.flatMap((obj) => obj.pickups),
+    dropoffs: list.flatMap((obj) => obj.dropoffs),
+    objectives: list,
+  }
+  const stopName = (id: string) =>
+    customStopLabel(
+      id,
+      getLocation(id)?.name ?? locationLabel(id),
+      undefined,
+      customStopOrdinal(draftMission, id),
+    )
+  const campAnchor = draftStopIds
+    .map((id) => getLocation(id))
+    .find((loc) => loc && !loc.unplaced)
+  const campHint = campAnchor
+    ? { system: campAnchor.system, body: campAnchor.body }
+    : undefined
+  // Each contract owns its unlisted stops. Other missions' campsites stay out of this picker.
+  const ownCustomIds = new Set(draftStopIds.filter(isCustomLocationId))
+  const pickerLocations = allowedLocations
+    .filter((loc) => !isCustomLocationId(loc.id) || ownCustomIds.has(loc.id))
+    .map((loc) => {
+      if (!isCustomLocationId(loc.id)) return loc
+      const shortName = stopName(loc.id)
+      return shortName === loc.shortName ? loc : { ...loc, shortName }
+    })
 
   const [reorderUnlocked, setReorderUnlocked] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(list[0]?.id ?? null)
@@ -360,7 +392,7 @@ export function ObjectivesEditor({
                   <LocationPicker
                     legend="Pickups"
                     idPrefix={`${idPrefix}-obj-${obj.id}-p`}
-                    locations={allowedLocations}
+                    locations={pickerLocations}
                     selectedIds={pickupIds}
                     peerSelectedCount={dropoffIds.length}
                     max={MAX_DELIVERY_STOPS}
@@ -385,6 +417,22 @@ export function ObjectivesEditor({
                       patchAt(index, next)
                     }}
                   />
+                  <button
+                    type="button"
+                    className="ghost objective-add-campsite"
+                    disabled={pickupIds.length >= MAX_DELIVERY_STOPS}
+                    onClick={() => {
+                      const camp = nextCustomStop('Campsite', draftStopIds, campHint)
+                      const r = reconcileDeliveryStops(
+                        [...pickupIds, camp.id],
+                        dropoffIds,
+                        'pickup',
+                      )
+                      patchAt(index, changeObjectiveLocationIds(obj, 'pickup', r.pickupIds))
+                    }}
+                  >
+                    Add campsite
+                  </button>
                   <StopCountList
                     side="pickup"
                     stops={obj.pickups}
@@ -395,6 +443,7 @@ export function ObjectivesEditor({
                       expanded &&
                       (highlightSide === 'pickup' || highlightSide === 'both')
                     }
+                    nameOf={stopName}
                     onCount={(locationId, count) =>
                       patchAt(
                         index,
@@ -423,7 +472,7 @@ export function ObjectivesEditor({
                   <LocationPicker
                     legend="Dropoffs"
                     idPrefix={`${idPrefix}-obj-${obj.id}-d`}
-                    locations={allowedLocations}
+                    locations={pickerLocations}
                     selectedIds={dropoffIds}
                     peerSelectedCount={pickupIds.length}
                     max={MAX_DELIVERY_STOPS}
@@ -448,6 +497,22 @@ export function ObjectivesEditor({
                       patchAt(index, next)
                     }}
                   />
+                  <button
+                    type="button"
+                    className="ghost objective-add-campsite"
+                    disabled={dropoffIds.length >= MAX_DELIVERY_STOPS}
+                    onClick={() => {
+                      const camp = nextCustomStop('Campsite', draftStopIds, campHint)
+                      const r = reconcileDeliveryStops(
+                        pickupIds,
+                        [...dropoffIds, camp.id],
+                        'dropoff',
+                      )
+                      patchAt(index, changeObjectiveLocationIds(obj, 'dropoff', r.dropoffIds))
+                    }}
+                  >
+                    Add campsite
+                  </button>
                   <StopCountList
                     side="dropoff"
                     stops={obj.dropoffs}
@@ -458,6 +523,7 @@ export function ObjectivesEditor({
                       expanded &&
                       (highlightSide === 'dropoff' || highlightSide === 'both')
                     }
+                    nameOf={stopName}
                     onCount={(locationId, count) =>
                       patchAt(
                         index,
@@ -543,6 +609,7 @@ function StopCountList({
   total,
   highlighted,
   auto = false,
+  nameOf = locationLabel,
   onAutoBalance,
   onCount,
   onResetFromTotal,
@@ -554,6 +621,7 @@ function StopCountList({
   total: number
   highlighted?: boolean
   auto?: boolean
+  nameOf?: (id: string) => string
   onAutoBalance?: (on: boolean) => void
   onCount: (locationId: string, count: number) => void
   onResetFromTotal: () => void
@@ -605,9 +673,9 @@ function StopCountList({
             <li key={s.locationId} className="objective-stop-scu-row">
               <span
                 className="objective-stop-scu-name"
-                title={locationLabel(s.locationId)}
+                title={nameOf(s.locationId)}
               >
-                {locationLabel(s.locationId)}
+                {nameOf(s.locationId)}
               </span>
               <input
                 type="number"
@@ -616,7 +684,7 @@ function StopCountList({
                 value={s.count || ''}
                 placeholder="0"
                 disabled={estimated}
-                aria-label={`Packages at ${locationLabel(s.locationId)}`}
+                aria-label={`Packages at ${nameOf(s.locationId)}`}
                 onChange={(e) => onCount(s.locationId, Number(e.target.value) || 0)}
               />
               {estimated ? (

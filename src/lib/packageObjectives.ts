@@ -42,6 +42,7 @@ const COLLECT_ENTRY = new RegExp(
   'i',
 )
 const SECTION_HEADER = /^(?:primary|secondary|optional)\s+objectives?|^objectives?$|^details$/i
+const LOCATION_HEADER = /^(?:pick\s*-?\s*up|drop\s*-?\s*off)\s+locations?\b/i
 
 const tidy = (s: string) => s.replace(/\s+/g, ' ').replace(/[.,;:•©]+$/, '').trim()
 
@@ -100,7 +101,7 @@ export function splitObjectiveLines(text: string): string[] {
         .replace(/^[A-Za-z0-9]{1,2}\s+(?=(?:d[aeo]l|c[o0]l|pick|drop))/i, ''),
     )
     if (!line) continue
-    if (SECTION_HEADER.test(line)) continue
+    if (SECTION_HEADER.test(line) || LOCATION_HEADER.test(line)) continue
     if (OBJECTIVE_START.test(line)) out.push(line)
     else if (out.length) out[out.length - 1] += ` ${line}`
   }
