@@ -119,7 +119,16 @@ import {
   resequenceRouteStops,
 } from './lib/optimizer'
 import { placeMissionStops } from './lib/missionPlaces'
-import { RouteMap } from './components/RouteMap'
+import { MissingPositions, RouteMap } from './components/RouteMap'
+import {
+  TEXT_ZOOM_MAX,
+  TEXT_ZOOM_MIN,
+  TEXT_ZOOM_STEP,
+  applyTextZoom,
+  clampTextZoom,
+  loadTextZoom,
+  saveTextZoom,
+} from './lib/textZoom'
 import {
   actionKeysForGroups,
   actionMarkKey,
@@ -1411,6 +1420,12 @@ export default function App() {
   useEffect(() => startScmdbRefreshSchedule(() => syncGiversFromScmdb()), [])
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [textZoom, setTextZoom] = useState(loadTextZoom)
+
+  useEffect(() => {
+    applyTextZoom(textZoom)
+    saveTextZoom(textZoom)
+  }, [textZoom])
   const [languagePack, setLanguagePackState] = useState<LanguagePack | null>(null)
   const appliedPackRef = useRef<LanguagePack | null>(null)
   const packRestoredRef = useRef(false)
@@ -2435,6 +2450,33 @@ export default function App() {
                 PTU
               </button>
             </div>
+            <div className="text-zoom" role="group" aria-label="Text size">
+              <button
+                type="button"
+                disabled={textZoom <= TEXT_ZOOM_MIN}
+                aria-label="Smaller text"
+                onClick={() => setTextZoom((z) => clampTextZoom(z - TEXT_ZOOM_STEP))}
+              >
+                A−
+              </button>
+              <button
+                type="button"
+                className="text-zoom-value"
+                title="Reset text size"
+                aria-label={`Text size ${textZoom}%. Reset to 100%`}
+                onClick={() => setTextZoom(TEXT_ZOOM_MIN)}
+              >
+                {textZoom}%
+              </button>
+              <button
+                type="button"
+                disabled={textZoom >= TEXT_ZOOM_MAX}
+                aria-label="Larger text"
+                onClick={() => setTextZoom((z) => clampTextZoom(z + TEXT_ZOOM_STEP))}
+              >
+                A+
+              </button>
+            </div>
             <button
               type="button"
               className={`settings-btn${languagePack ? ' has-pack' : ''}`}
@@ -3035,18 +3077,27 @@ export default function App() {
               onLoadNote={setCargoLoadNote}
               readOnly={viewOnly}
               limited={liveRole === 'run'}
-            />
-          )}
-          {route && (
-            <RouteMap
-              missions={missions}
-              routeGroups={routeGroups}
-              startId={startId}
-              step={routeStep}
-              doneGroups={doneGroups}
-              placeKey={placeKey}
-              readOnly={viewOnly}
-              onReadings={setPlaceReadings}
+              map={
+                <RouteMap
+                  missions={missions}
+                  routeGroups={routeGroups}
+                  startId={startId}
+                  step={routeStep}
+                  doneGroups={doneGroups}
+                  placeKey={placeKey}
+                />
+              }
+              locate={
+                <MissingPositions
+                  missions={missions}
+                  routeGroups={routeGroups}
+                  startId={startId}
+                  step={routeStep}
+                  placeKey={placeKey}
+                  readOnly={viewOnly}
+                  onReadings={setPlaceReadings}
+                />
+              }
             />
           )}
         </section>

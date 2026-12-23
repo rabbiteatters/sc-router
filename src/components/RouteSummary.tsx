@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { formatApproxDistance, formatAuec, formatHoldCapacity } from '../lib/optimizer'
 
@@ -47,6 +47,10 @@ interface Props {
   readOnly?: boolean
   /** Loads, unloads, and remaining stops can change. Missions stay fixed. */
   limited?: boolean
+  /** Map sits between the next stop and the remaining load and stop info. */
+  map?: ReactNode
+  /** Unknown-stop locating sits after route details. */
+  locate?: ReactNode
 }
 
 export function RouteSummary({
@@ -70,6 +74,8 @@ export function RouteSummary({
   loadNotePresets = [],
   readOnly = false,
   limited = false,
+  map,
+  locate,
 }: Props) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const enriched = enrichRouteStops(route, missions)
@@ -146,17 +152,11 @@ export function RouteSummary({
   const loadsDone = loadMark.all
   const unloadsDone = unloadMark.all
 
-  const trackIndex = groups.findIndex(
-    (group, index) =>
-      index >= safeStep &&
-      group.actions.some((_, actionIndex) => !doneActions.has(actionMarkKey(index, actionIndex))),
+  const currentOpen = Boolean(
+    current?.actions.some((_, actionIndex) => !doneActions.has(actionMarkKey(safeStep, actionIndex))),
   )
-  const trackGroup = trackIndex >= 0 ? groups[trackIndex] : undefined
-  const track = trackIndex >= 0 ? suggestTrackForStop(groups, doneActions, trackIndex) : null
-  const nextTrack =
-    nextGroup && safeStep + 1 !== trackIndex
-      ? suggestTrackForStop(groups, doneActions, safeStep + 1)
-      : null
+  const track = currentOpen ? suggestTrackForStop(groups, doneActions, safeStep) : null
+  const nextTrack = nextGroup ? suggestTrackForStop(groups, doneActions, safeStep + 1) : null
 
   const doneCount = leadingDoneCount(doneGroups)
   const followingDone = followingDoneIndices(doneGroups, groups.length, safeStep)
@@ -173,7 +173,7 @@ export function RouteSummary({
     followingDone.length > 0 && followingDone.length < groups.length
 
   return (
-    <>
+    <div className="route-board">
       <div className="route-steps">
         <div className="route-step-top">
           <button
@@ -214,13 +214,12 @@ export function RouteSummary({
                 </button>
               </span>
             </span>
-            {track && trackGroup && (
+            {track && current && (
               <TrackHint
                 suggestion={track}
                 missions={missions}
-                locationName={trackGroup.locationName}
-                exclusive={isCustomLocationId(trackGroup.locationId)}
-                ahead={trackIndex !== safeStep}
+                locationName={current.locationName}
+                exclusive={isCustomLocationId(current.locationId)}
               />
             )}
           </div>
@@ -330,6 +329,67 @@ export function RouteSummary({
           </div>
         </div>
 
+        <div className="route-step-card next route-step-next">
+          <div className="route-step-next-body">
+            <div className="route-step-card-head">
+              <span>Next</span>
+            </div>
+            <strong>{nextGroup?.locationName ?? (groups.length ? 'Done' : '—')}</strong>
+            {nextTrack && nextGroup && (
+              <TrackHint
+                suggestion={nextTrack}
+                missions={missions}
+                locationName={nextGroup.locationName}
+                exclusive={isCustomLocationId(nextGroup.locationId)}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {map}
+
+      <div className="route-step-rest">
+        {nextGroup && (nextGroup.legDistance > 0 || nextGroup.actions.length > 0) && (
+          <div className="route-step-next-rest">
+            <span className="route-step-group-label">Next stop</span>
+            <div className="route-step-card">
+              <div className="route-step-card-head">
+                <span>{nextGroup.locationName}</span>
+                {nextGroup.legDistance > 0 && (
+                  <strong title={nextGroup.approx ? APPROX_TITLE : undefined}>
+                    leg {formatApproxDistance(nextGroup.legDistance, nextGroup.approx)}
+                  </strong>
+                )}
+              </div>
+              {nextGroup.actions.length > 0 && (
+                <ul className="route-step-next-cargo">
+                  {nextGroup.actions.map((a, i) => (
+                    <li key={`${a.missionId}-${a.kind}-${i}`}>
+                      <span
+                        className={`route-step-next-kind ${a.kind === 'pickup' ? 'load' : 'unload'}`}
+                      >
+                        {a.kind === 'pickup' ? 'Load' : 'Unload'}
+                      </span>
+                      <span className="route-step-next-cargo-name">
+                        <MissionCode code={codeFor(a.missionId)} />
+                        {a.item || a.missionName}{' '}
+                        <span className="route-step-scu">
+                          <PackageAmount
+                            count={Math.abs(a.cargoDelta)}
+                            confirmed={a.confirmed}
+                            balanced={a.balanced}
+                            unit
+                          />
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
         <div className="route-step-foot">
           <div className="route-step-foot-col">
             <span className="route-step-group-label">Load</span>
@@ -357,77 +417,28 @@ export function RouteSummary({
           </div>
           <div className="route-step-foot-col">
             <span className="route-step-group-label">Stops</span>
-            <div className="route-step-pair stops">
-              <div className="route-step-card next">
-                <div className="route-step-next-body">
-                  <div className="route-step-card-head">
-                    <span>Next</span>
-                  </div>
-                  <strong>{nextGroup?.locationName ?? (groups.length ? 'Done' : '—')}</strong>
-                  {nextGroup && nextGroup.legDistance > 0 && (
-                    <p className="route-step-sub" title={nextGroup.approx ? APPROX_TITLE : undefined}>
-                      leg {formatApproxDistance(nextGroup.legDistance, nextGroup.approx)}
-                    </p>
-                  )}
-                  {nextTrack && nextGroup && (
-                    <TrackHint
-                      suggestion={nextTrack}
-                      missions={missions}
-                      locationName={nextGroup.locationName}
-                      exclusive={isCustomLocationId(nextGroup.locationId)}
-                      compact
-                    />
-                  )}
-                  {nextGroup && nextGroup.actions.length > 0 && (
-                    <ul className="route-step-next-cargo">
-                      {nextGroup.actions.map((a, i) => (
-                        <li key={`${a.missionId}-${a.kind}-${i}`}>
-                          <span
-                            className={`route-step-next-kind ${a.kind === 'pickup' ? 'load' : 'unload'}`}
-                          >
-                            {a.kind === 'pickup' ? 'Load' : 'Unload'}
-                          </span>
-                          <span className="route-step-next-cargo-name">
-                            <MissionCode code={codeFor(a.missionId)} />
-                            {a.item || a.missionName}{' '}
-                            <span className="route-step-scu">
-                              <PackageAmount
-                                count={Math.abs(a.cargoDelta)}
-                                confirmed={a.confirmed}
-                                balanced={a.balanced}
-                                unit
-                              />
-                            </span>
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+            <div className="route-step-card">
+              <div className="route-step-card-head">
+                <span>
+                  Remaining
+                  <strong className="route-step-stop-count">
+                    {stopsLeft} stop{stopsLeft === 1 ? '' : 's'}
+                  </strong>
+                </span>
+                <strong>{formatApproxDistance(stepStats.remainingDistance, stepStats.approx)}</strong>
               </div>
-              <div className="route-step-card">
-                <div className="route-step-card-head">
-                  <span>
-                    Remaining
-                    <strong className="route-step-stop-count">
-                      {stopsLeft} stop{stopsLeft === 1 ? '' : 's'}
-                    </strong>
-                  </span>
-                  <strong>{formatApproxDistance(stepStats.remainingDistance, stepStats.approx)}</strong>
-                </div>
-                {stopsLeft > 0 && (
-                  <ul className="route-step-remain">
-                    {groups.slice(safeStep + 1).map((g, i) => (
-                      <li key={`${g.locationId}-${safeStep + 1 + i}`}>
-                        <span>{g.locationName}</span>
-                        <span>
-                          {g.legDistance > 0 ? formatApproxDistance(g.legDistance, g.approx) : '—'}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              {stopsLeft > 0 && (
+                <ul className="route-step-remain">
+                  {groups.slice(safeStep + 1).map((g, i) => (
+                    <li key={`${g.locationId}-${safeStep + 1 + i}`}>
+                      <span>{g.locationName}</span>
+                      <span>
+                        {g.legDistance > 0 ? formatApproxDistance(g.legDistance, g.approx) : '—'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         </div>
@@ -691,7 +702,8 @@ export function RouteSummary({
           </>
         )}
       </div>
-    </>
+      {locate}
+    </div>
   )
 }
 

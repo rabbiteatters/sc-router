@@ -53,7 +53,7 @@ interface Props {
   onReadings: (missionId: string, stopId: string, readings: PlaceReading[]) => void
 }
 
-/** Collapsible 3D map of the route, with the panel for locating unknown stops. */
+/** Collapsible 3D map of the route. Missing positions sit in their own section. */
 export function RouteMap({
   missions,
   routeGroups,
@@ -61,9 +61,7 @@ export function RouteMap({
   step,
   doneGroups,
   placeKey,
-  readOnly,
-  onReadings,
-}: Props) {
+}: Omit<Props, 'readOnly' | 'onReadings'>) {
   const [prefs, setPrefs] = useState(loadPrefs)
   const [picked, setPicked] = useState<string | null>(null)
   const [focus, setFocus] = useState<MapFocus>({ mode: 'route', nonce: 0 })
@@ -112,18 +110,6 @@ export function RouteMap({
   )
   const unlocated = unknown.filter((u) => u.fix.status !== 'located').length
 
-  const routeKnown = useMemo(() => {
-    const ids = [startId, ...routeGroups.map((g) => g.locationId)]
-    const out: Location[] = []
-    for (const id of ids) {
-      const loc = getLocation(id)
-      if (loc && !loc.unplaced && !isCustomLocationId(loc.id) && !out.some((l) => l.id === loc.id)) out.push(loc)
-    }
-    return out
-  }, [routeGroups, startId])
-
-  const hereId = here && !isCustomLocationId(here.locationId) ? here.locationId : routeKnown[0]?.id ?? ''
-
   const setMode = (mode: MapFocusMode) => setFocus((f) => ({ mode, nonce: f.nonce + 1 }))
   const toggle = (key: keyof MapPrefs) => setPrefs((p) => ({ ...p, [key]: !p[key] }))
 
@@ -158,48 +144,47 @@ export function RouteMap({
       </div>
 
       {prefs.open && (
-        <>
-          <div className="map-toolbar">
-            <select
-              className="map-view-select"
-              aria-label="Map view"
-              value={view}
-              onChange={(e) => setPicked(e.target.value)}
-            >
-              {bodies.map((b) => (
-                <option key={b.key} value={b.key}>
-                  {b.body}
-                  {b.stops ? ` · ${b.stops} stop${b.stops === 1 ? '' : 's'}` : ''}
-                </option>
-              ))}
-              <option value={SYSTEM_VIEW}>Whole system</option>
-            </select>
-            <button
-              type="button"
-              className={`ghost map-toggle${prefs.names ? ' on' : ''}`}
-              aria-pressed={prefs.names}
-              onClick={() => toggle('names')}
-            >
-              Names
-            </button>
-            <button
-              type="button"
-              className={`ghost map-toggle${prefs.legs ? ' on' : ''}`}
-              aria-pressed={prefs.legs}
-              onClick={() => toggle('legs')}
-            >
-              Distances
-            </button>
-          </div>
-
-          <div className="map-stage">
-            {data ? (
-              <Suspense fallback={<p className="hint map-fallback">Loading 3D map…</p>}>
-                <MapScene data={data} focus={focus} showNames={prefs.names} showLegs={prefs.legs} />
-              </Suspense>
-            ) : (
-              <p className="hint map-fallback">No positions for this view.</p>
-            )}
+        <div className="map-stage">
+          {data ? (
+            <Suspense fallback={<p className="hint map-fallback">Loading 3D map…</p>}>
+              <MapScene data={data} focus={focus} showNames={prefs.names} showLegs={prefs.legs} />
+            </Suspense>
+          ) : (
+            <p className="hint map-fallback">No positions for this view.</p>
+          )}
+          <div className="map-chrome">
+            <div className="map-toolbar">
+              <select
+                className="map-view-select"
+                aria-label="Map view"
+                value={view}
+                onChange={(e) => setPicked(e.target.value)}
+              >
+                {bodies.map((b) => (
+                  <option key={b.key} value={b.key}>
+                    {b.body}
+                    {b.stops ? ` · ${b.stops} stop${b.stops === 1 ? '' : 's'}` : ''}
+                  </option>
+                ))}
+                <option value={SYSTEM_VIEW}>Whole system</option>
+              </select>
+              <button
+                type="button"
+                className={`ghost map-toggle${prefs.names ? ' on' : ''}`}
+                aria-pressed={prefs.names}
+                onClick={() => toggle('names')}
+              >
+                Names
+              </button>
+              <button
+                type="button"
+                className={`ghost map-toggle${prefs.legs ? ' on' : ''}`}
+                aria-pressed={prefs.legs}
+                onClick={() => toggle('legs')}
+              >
+                Distances
+              </button>
+            </div>
             <div className="map-tools">
               <button type="button" className="ghost" onClick={() => setMode('whole')}>
                 {view === SYSTEM_VIEW ? 'Whole system' : 'Whole body'}
@@ -213,37 +198,89 @@ export function RouteMap({
                 Route area
               </button>
             </div>
-            <p className="map-legend">Drag to turn · scroll or pinch to zoom · tap a marker for its name</p>
           </div>
-
-          {unknown.length > 0 && (
-            <div className="locate-list">
-              <h3>Unknown stops</h3>
-              <p className="hint">
-                Campsites and other unlisted stops start as a guess near the contract&rsquo;s other
-                stops, so legs to them are marked ≈. Each contract&rsquo;s campsite is its own place.
-                Track that contract, then at a known place read the distance to the stop&rsquo;s
-                marker in your HUD and add it here. Two readings from different places usually pin
-                it down; a third settles a tie.
-              </p>
-              {unknown.map((u) => (
-                <LocateCard
-                  key={`${u.mission.id}:${u.id}`}
-                  mission={u.mission}
-                  stopId={u.id}
-                  name={u.name}
-                  stopNumber={u.stopNumber}
-                  fix={u.fix}
-                  routeKnown={routeKnown}
-                  defaultFromId={hereId}
-                  readOnly={readOnly}
-                  onReadings={onReadings}
-                />
-              ))}
-            </div>
-          )}
-        </>
+          <p className="map-legend">Drag to turn · scroll or pinch to zoom · tap a marker for its name</p>
+        </div>
       )}
+    </div>
+  )
+}
+
+interface MissingProps {
+  missions: Mission[]
+  routeGroups: RouteLocationGroup[]
+  startId: string
+  step: number
+  /** Changes whenever an unknown stop moves. */
+  placeKey: string
+  readOnly: boolean
+  onReadings: (missionId: string, stopId: string, readings: PlaceReading[]) => void
+}
+
+/** Distance readings for campsites and other stops the catalog does not place. */
+export function MissingPositions({
+  missions,
+  routeGroups,
+  startId,
+  step,
+  placeKey,
+  readOnly,
+  onReadings,
+}: MissingProps) {
+  const unknown = useMemo(
+    () =>
+      missions.filter(isMissionEnabled).flatMap((m) =>
+        missionCustomStopIds(m).map((id) => ({
+          mission: m,
+          id,
+          name: customStopLabel(id, getLocation(id)?.name ?? id, m.code),
+          stopNumber: routeGroups.findIndex((g) => g.locationId === id) + 1,
+          fix: missionPlaceFix(m, id),
+        })),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [missions, routeGroups, placeKey],
+  )
+
+  const routeKnown = useMemo(() => {
+    const ids = [startId, ...routeGroups.map((g) => g.locationId)]
+    const out: Location[] = []
+    for (const id of ids) {
+      const loc = getLocation(id)
+      if (loc && !loc.unplaced && !isCustomLocationId(loc.id) && !out.some((l) => l.id === loc.id)) out.push(loc)
+    }
+    return out
+  }, [routeGroups, startId])
+
+  const here = routeGroups[Math.min(step, routeGroups.length - 1)]
+  const hereId = here && !isCustomLocationId(here.locationId) ? here.locationId : routeKnown[0]?.id ?? ''
+
+  if (unknown.length === 0) return null
+
+  return (
+    <div className="locate-list">
+      <h3>Missing positions</h3>
+      <p className="hint">
+        Campsites and other unlisted stops start as a guess near the contract&rsquo;s other
+        stops, so legs to them are marked ≈. Each contract&rsquo;s campsite is its own place.
+        Track that contract, then at a known place read the distance to the stop&rsquo;s
+        marker in your HUD and add it here. Two readings from different places usually pin
+        it down; a third settles a tie.
+      </p>
+      {unknown.map((u) => (
+        <LocateCard
+          key={`${u.mission.id}:${u.id}`}
+          mission={u.mission}
+          stopId={u.id}
+          name={u.name}
+          stopNumber={u.stopNumber}
+          fix={u.fix}
+          routeKnown={routeKnown}
+          defaultFromId={hereId}
+          readOnly={readOnly}
+          onReadings={onReadings}
+        />
+      ))}
     </div>
   )
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { MapSceneData, MapStop, V3 } from '../lib/mapData'
+import { TEXT_ZOOM_EVENT } from '../lib/textZoom'
 
 export type MapFocusMode = 'whole' | 'route'
 
@@ -40,6 +41,11 @@ const LABEL_PX = 18
 /** Rough width of one label character at the label font size */
 const LABEL_CHAR_PX = 6.2
 const MAX_LABELS = 160
+
+function textScale() {
+  const px = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+  return Number.isFinite(px) && px > 0 ? px / 16 : 1
+}
 
 type Tip = { x: number; y: number; text: string }
 
@@ -173,10 +179,12 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
       if (p.z > 1 || Math.abs(p.x) > 1.05 || Math.abs(p.y) > 1.05) continue
       const sx = ((p.x + 1) / 2) * w
       const sy = ((1 - p.y) / 2) * h
-      const tw = item.text.length * LABEL_CHAR_PX + 10
-      const x0 = item.kind === 'leg' ? sx - tw / 2 : sx + (item.kind === 'stop' ? 17 : 6)
-      const y0 = sy - LABEL_PX / 2
-      const box: [number, number, number, number] = [x0, y0, x0 + tw, y0 + LABEL_PX]
+      const scale = textScale()
+      const labelPx = LABEL_PX * scale
+      const tw = item.text.length * LABEL_CHAR_PX * scale + 10 * scale
+      const x0 = item.kind === 'leg' ? sx - tw / 2 : sx + (item.kind === 'stop' ? 17 : 6) * scale
+      const y0 = sy - labelPx / 2
+      const box: [number, number, number, number] = [x0, y0, x0 + tw, y0 + labelPx]
       if (taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue
       taken.push(box)
       let el = labelPool[used]
@@ -222,6 +230,8 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
   }
   const observer = new ResizeObserver(resize)
   observer.observe(host)
+  const onTextZoom = () => requestRender()
+  window.addEventListener(TEXT_ZOOM_EVENT, onTextZoom)
   resize()
 
   const pickAt = (clientX: number, clientY: number) => {
@@ -446,6 +456,7 @@ function createEngine(host: HTMLDivElement, onTip: (tip: Tip | null) => void): E
     dispose: () => {
       if (frame) cancelAnimationFrame(frame)
       observer.disconnect()
+      window.removeEventListener(TEXT_ZOOM_EVENT, onTextZoom)
       canvas.removeEventListener('pointermove', onMove)
       canvas.removeEventListener('pointerdown', onDown)
       canvas.removeEventListener('pointerup', onUp)
