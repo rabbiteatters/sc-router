@@ -307,15 +307,15 @@ export function formatRepNext(track: string, rank: string, progress: number, nex
   return `${pct} to ${next}`
 }
 
-/** Colour shifts from blue through green toward gold as the rank and bar rise. */
+/** Colour shifts from red through yellow to green as the rank and bar rise. */
 export function repProgressColor(track: string, rank: string, progress: number): string {
   const steps = Math.max(1, ranksForTrack(track, rank).length)
   const number = repRankNumber(track, rank)
   const climbed = number > 0 ? number - 1 : 0
   const t = Math.min(1, Math.max(0, (climbed + clampProgress(progress)) / steps))
-  const hue = Math.round(208 - t * 168)
-  const light = Math.round(46 + t * 12)
-  return `hsl(${hue} 64% ${light}%)`
+  const hue = Math.round(t * 120)
+  const light = Math.round(50 + t * 6)
+  return `hsl(${hue} 78% ${light}%)`
 }
 
 export function factionStanding(tracks: FactionRepRecord[]): string {
