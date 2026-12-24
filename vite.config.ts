@@ -12,6 +12,7 @@ import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { defineConfig, type Plugin } from 'vite'
+import { cachedRepDescription, ensureRepDescriptions } from './scripts/repDescCache.mjs'
 import { cachedRepIcon, ensureRepIcons } from './scripts/repIconCache.mjs'
 
 const rootDir = dirname(fileURLToPath(import.meta.url))
@@ -254,6 +255,50 @@ function reputationIconPlugin(): Plugin {
   }
 }
 
+/** Serve faction dossier text pulled from the local Star Citizen language file. */
+function reputationDescPlugin(): Plugin {
+  const middleware = (base: string) => {
+    return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+      const raw = req.url ?? ''
+      const pathOnly = raw.split('?')[0] ?? ''
+      if (pathOnly !== `${base}__rep-desc` && pathOnly !== '/__rep-desc') {
+        next()
+        return
+      }
+      const name = new URL(raw, 'http://local').searchParams.get('name') ?? ''
+      void ensureRepDescriptions()
+        .then(() => {
+          const dossier = cachedRepDescription(name)
+          if (!dossier) {
+            res.statusCode = 404
+            res.end('Description missing')
+            return
+          }
+          res.setHeader('Content-Type', 'application/json')
+          res.setHeader('Cache-Control', 'no-store')
+          res.end(JSON.stringify(dossier))
+        })
+        .catch(() => {
+          res.statusCode = 500
+          res.end('Description cache failed')
+        })
+    }
+  }
+  return {
+    name: 'sc-reputation-descriptions',
+    configureServer(server) {
+      const base = server.config.base || '/'
+      void ensureRepDescriptions()
+      server.middlewares.use(middleware(base))
+    },
+    configurePreviewServer(server) {
+      const base = server.config.base || '/'
+      void ensureRepDescriptions()
+      server.middlewares.use(middleware(base))
+    },
+  }
+}
+
 /** Serve the faction reputation app at its own path, separate from the package router. */
 function reputationPagePlugin(): Plugin {
   const rewrite = (req: IncomingMessage, _res: ServerResponse, next: () => void) => {
@@ -290,6 +335,7 @@ export default defineConfig({
     versionJsonPlugin(),
     screenshotWatchPlugin(),
     reputationIconPlugin(),
+    reputationDescPlugin(),
     reputationPagePlugin(),
   ],
   build: {

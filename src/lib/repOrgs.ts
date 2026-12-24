@@ -84,3 +84,23 @@ export function factionIconSrc(name: string): string {
   const base = import.meta.env.BASE_URL || '/'
   return `${base}__rep-icons?name=${encodeURIComponent(name)}`
 }
+
+/** Local dossier text, served from the Star Citizen language file when it is available. */
+export function factionDossierSrc(name: string): string {
+  const base = import.meta.env.BASE_URL || '/'
+  return `${base}__rep-desc?name=${encodeURIComponent(name)}`
+}
+
+const FALLBACK_DESCRIPTIONS: Record<string, string> = {
+  thecouncil:
+    'The Council is the outlaw guild. Its member factions offer criminal contracts.',
+}
+
+/** Short description used when the local game language file has no dossier. */
+export function fallbackFactionDescription(name: string): string {
+  const key = name.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return (
+    FALLBACK_DESCRIPTIONS[key] ||
+    `No dossier description is available for this ${repOrgKind(name).toLowerCase()}.`
+  )
+}
