@@ -12,6 +12,7 @@ import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { defineConfig, type Plugin } from 'vite'
+import { cachedRepIcon, ensureRepIcons } from './scripts/repIconCache.mjs'
 
 const rootDir = dirname(fileURLToPath(import.meta.url))
 const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')) as {
@@ -209,6 +210,50 @@ function screenshotWatchPlugin(): Plugin {
   }
 }
 
+/** Serve faction and guild icons pulled from the local Star Citizen install. */
+function reputationIconPlugin(): Plugin {
+  const middleware = (base: string) => {
+    return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+      const raw = req.url ?? ''
+      const pathOnly = raw.split('?')[0] ?? ''
+      if (pathOnly !== `${base}__rep-icons` && pathOnly !== '/__rep-icons') {
+        next()
+        return
+      }
+      const name = new URL(raw, 'http://local').searchParams.get('name') ?? ''
+      void ensureRepIcons()
+        .then(() => {
+          const file = cachedRepIcon(name)
+          if (!file) {
+            res.statusCode = 404
+            res.end('Icon missing')
+            return
+          }
+          res.setHeader('Content-Type', 'image/png')
+          res.setHeader('Cache-Control', 'no-store')
+          res.end(readFileSync(file))
+        })
+        .catch(() => {
+          res.statusCode = 500
+          res.end('Icon cache failed')
+        })
+    }
+  }
+  return {
+    name: 'sc-reputation-icons',
+    configureServer(server) {
+      const base = server.config.base || '/'
+      void ensureRepIcons()
+      server.middlewares.use(middleware(base))
+    },
+    configurePreviewServer(server) {
+      const base = server.config.base || '/'
+      void ensureRepIcons()
+      server.middlewares.use(middleware(base))
+    },
+  }
+}
+
 /** Serve the faction reputation app at its own path, separate from the package router. */
 function reputationPagePlugin(): Plugin {
   const rewrite = (req: IncomingMessage, _res: ServerResponse, next: () => void) => {
@@ -240,7 +285,13 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(appVersion),
     __APP_BUILD_TIME__: JSON.stringify(buildTime),
   },
-  plugins: [react(), versionJsonPlugin(), screenshotWatchPlugin(), reputationPagePlugin()],
+  plugins: [
+    react(),
+    versionJsonPlugin(),
+    screenshotWatchPlugin(),
+    reputationIconPlugin(),
+    reputationPagePlugin(),
+  ],
   build: {
     rollupOptions: {
       input: {

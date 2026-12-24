@@ -615,14 +615,16 @@ export async function cropFactionLogo(file: File | Blob): Promise<string> {
     const sy = box?.y ?? top + Math.round(canvas.height * 0.0093)
     if (sx + size > canvas.width || sy + size > canvas.height) return ''
     const out = document.createElement('canvas')
-    out.width = 72
-    out.height = 72
+    const outSize = Math.max(192, size)
+    out.width = outSize
+    out.height = outSize
     const outCtx = out.getContext('2d')
     if (!outCtx) return ''
     outCtx.imageSmoothingEnabled = true
-    outCtx.drawImage(bitmap, sx, sy, size, size, 0, 0, 72, 72)
-    if (!logoLooksUseful(outCtx.getImageData(0, 0, 72, 72))) return ''
-    return out.toDataURL('image/jpeg', 0.88)
+    outCtx.imageSmoothingQuality = 'high'
+    outCtx.drawImage(bitmap, sx, sy, size, size, 0, 0, outSize, outSize)
+    if (!logoLooksUseful(outCtx.getImageData(0, 0, outSize, outSize))) return ''
+    return out.toDataURL('image/png')
   } finally {
     bitmap.close()
   }

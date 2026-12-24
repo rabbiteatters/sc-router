@@ -166,7 +166,7 @@ button.ghost:disabled {
 
 .faction-rep-layout {
   display: grid;
-  grid-template-columns: 19.5rem minmax(0, 1fr);
+  grid-template-columns: 22rem minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
 }
@@ -258,7 +258,7 @@ button.ghost:disabled {
   letter-spacing: 0.03em;
 }
 
-.faction-rep-side-copy span,
+.faction-rep-side-copy > span,
 .faction-rep-standing {
   margin: 0;
   color: var(--muted);
@@ -281,9 +281,38 @@ button.ghost:disabled {
   width: 2.15rem;
   height: 2.15rem;
   border-radius: 6px;
-  object-fit: cover;
+  object-fit: contain;
   background: rgba(8, 12, 16, 0.7);
   flex: 0 0 auto;
+}
+
+.faction-rep-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.faction-rep-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 176, 196, 0.28);
+  color: var(--fog);
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+}
+
+.faction-rep-tag.is-guild {
+  border-color: rgba(78, 207, 126, 0.4);
+  color: #d8efe0;
+}
+
+.faction-rep-tag.is-faction {
+  border-color: rgba(120, 170, 210, 0.4);
+  color: #d5e6f2;
 }
 
 .faction-rep-mark.is-fallback {
@@ -313,8 +342,12 @@ button.ghost:disabled {
 }
 
 .faction-rep-detail-head .faction-rep-mark {
-  width: 3rem;
-  height: 3rem;
+  width: 3.4rem;
+  height: 3.4rem;
+}
+
+.faction-rep-detail-head .faction-rep-tags {
+  margin-top: 0.28rem;
 }
 
 .faction-rep-list {

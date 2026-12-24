@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { factionIconSrc, repGuildFactionTags, repGuildTag, repOrgKind } from '../lib/repOrgs'
 import {
   describeRepDelta,
   factionLogo,
@@ -45,12 +46,43 @@ function factionInitials(name: string): string {
 const VIEW_ALL = '*'
 
 function FactionMark({ faction, logo }: { faction: string; logo: string }) {
-  if (logo) {
-    return <img className="faction-rep-mark" src={logo} alt="" />
+  const gameIcon = factionIconSrc(faction)
+  const [failedGame, setFailedGame] = useState(false)
+  const [failedLogo, setFailedLogo] = useState(false)
+  const src = !failedGame ? gameIcon : !failedLogo ? logo : ''
+  if (src) {
+    return (
+      <img
+        className="faction-rep-mark"
+        src={src}
+        alt=""
+        onError={() => {
+          if (!failedGame) setFailedGame(true)
+          else setFailedLogo(true)
+        }}
+      />
+    )
   }
   return (
     <span className="faction-rep-mark is-fallback" aria-hidden>
       {factionInitials(faction)}
+    </span>
+  )
+}
+
+function FactionTags({ faction }: { faction: string }) {
+  const kind = repOrgKind(faction)
+  const guild = repGuildTag(faction)
+  const members = kind === 'Guild' ? repGuildFactionTags(faction) : []
+  return (
+    <span className="faction-rep-tags">
+      <span className="faction-rep-tag">{kind}</span>
+      {guild ? <span className="faction-rep-tag is-guild">{guild}</span> : null}
+      {members.map((member) => (
+        <span key={member} className="faction-rep-tag is-faction">
+          {member}
+        </span>
+      ))}
     </span>
   )
 }
@@ -187,10 +219,11 @@ export function FactionRepPanel({
                       aria-expanded={sideOpen ? expanded : undefined}
                       onClick={() => toggleFaction(group.faction)}
                     >
-                      <FactionMark faction={group.faction} logo={group.logo} />
+                      <FactionMark key={group.faction} faction={group.faction} logo={group.logo} />
                       {sideOpen ? (
                         <span className="faction-rep-side-copy">
                           <strong>{group.faction}</strong>
+                          <FactionTags faction={group.faction} />
                           {group.standing ? <span>{group.standing}</span> : null}
                         </span>
                       ) : null}
@@ -217,9 +250,10 @@ export function FactionRepPanel({
             {shown.map((group) => (
               <section key={group.faction} className="faction-rep-group">
                 <header className="faction-rep-detail-head">
-                  <FactionMark faction={group.faction} logo={group.logo} />
+                  <FactionMark key={group.faction} faction={group.faction} logo={group.logo} />
                   <div>
                     <h3>{group.faction}</h3>
+                    <FactionTags faction={group.faction} />
                     {group.standing ? <p className="faction-rep-standing">{group.standing}</p> : null}
                   </div>
                 </header>
