@@ -289,6 +289,7 @@ export function canonicalFactionName(name: string): string {
   const raw = titleCaseName(cleanLine(name))
   const key = factionKey(raw)
   if (!key) return ''
+  if (key === 'adagicholdings') return 'Adagio Holdings'
   const catalog = [...new Set([...KNOWN_FACTIONS, ...listScmdbGivers()])]
   let best = ''
   let bestScore = 0
@@ -344,11 +345,186 @@ export function inferRepTrack(rank: string, ranks: string[] = [], text = ''): st
   return ''
 }
 
-function ranksForTrack(track: string): string[] {
+export function ranksForTrack(track: string): string[] {
   if (track === 'Hauling') return HAULING_RANKS_LOW
   if (track === 'Security') return SECURITY_RANKS_LOW
   if (track === 'Bounty Hunting') return BOUNTY_RANKS_LOW
   return COURIER_RANKS_LOW
+}
+
+function luminance(r: number, g: number, b: number): number {
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/** Top edge of the selected faction card, marked by its bright border. */
+function selectedFactionTop(image: ImageData): number {
+  const { width, height, data } = image
+  const x0 = Math.floor(width * 0.078)
+  const x1 = Math.floor(width * 0.292)
+  const y0 = Math.floor(height * 0.09)
+  const y1 = Math.floor(height * 0.86)
+  for (let y = y0; y < y1; y++) {
+    let bright = 0
+    let samples = 0
+    for (let x = x0; x < x1; x += 2) {
+      const i = (y * width + x) * 4
+      samples++
+      if (luminance(data[i], data[i + 1], data[i + 2]) > 210) bright++
+    }
+    if (samples && bright > samples * 0.45) return y
+  }
+  return -1
+}
+
+function logoLooksUseful(image: ImageData): boolean {
+  const { data } = image
+  let marked = 0
+  const pixels = data.length / 4
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i]
+    const g = data[i + 1]
+    const b = data[i + 2]
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+    if (chroma > 28 || luminance(r, g, b) > 96) marked++
+  }
+  return marked > pixels * 0.08
+}
+
+function factionCardBottom(image: ImageData, top: number): number {
+  const { width, height, data } = image
+  const x0 = Math.floor(width * 0.078)
+  const x1 = Math.floor(width * 0.292)
+  const limit = Math.min(height - 1, top + Math.round(height * 0.09))
+  for (let y = top + Math.round(height * 0.03); y < limit; y++) {
+    let bright = 0
+    let samples = 0
+    for (let x = x0; x < x1; x += 2) {
+      const i = (y * width + x) * 4
+      samples++
+      if (luminance(data[i], data[i + 1], data[i + 2]) > 180) bright++
+    }
+    if (samples && bright > samples * 0.35) return y
+  }
+  return Math.min(height - 1, top + Math.round(height * 0.07))
+}
+
+function isLogoPixel(r: number, g: number, b: number): boolean {
+  const yv = luminance(r, g, b)
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+  if (yv > 190 && chroma < 28) return false
+  return chroma >= 26 || yv >= 108
+}
+
+function cardLeftEdge(image: ImageData, top: number, bottom: number): number {
+  const { width, data } = image
+  const x0 = Math.floor(width * 0.05)
+  const x1 = Math.floor(width * 0.12)
+  const y0 = top + 4
+  const y1 = Math.max(y0 + 1, bottom - 4)
+  for (let x = x0; x < x1; x++) {
+    let bright = 0
+    let samples = 0
+    for (let y = y0; y < y1; y += 2) {
+      const i = (y * width + x) * 4
+      const r = data[i]
+      const g = data[i + 1]
+      const b = data[i + 2]
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+      samples++
+      if (luminance(r, g, b) > 150 && chroma < 36) bright++
+    }
+    if (samples && bright > samples * 0.45) return x
+  }
+  return Math.floor(width * 0.075)
+}
+
+function logoBox(image: ImageData, top: number, bottom: number): { x: number; y: number; size: number } | null {
+  const { width, data } = image
+  const x0 = Math.min(width - 2, cardLeftEdge(image, top, bottom) + Math.max(14, Math.round(width * 0.009)))
+  const x1 = Math.min(width - 1, Math.floor(width * 0.132))
+  const y0 = top + 3
+  const y1 = Math.min(bottom - 2, top + Math.round(image.height * 0.075))
+  const columns: number[] = []
+  for (let x = x0; x < x1; x++) {
+    let hits = 0
+    for (let y = y0; y < y1; y++) {
+      const i = (y * width + x) * 4
+      if (isLogoPixel(data[i], data[i + 1], data[i + 2])) hits++
+    }
+    columns.push(hits)
+  }
+  let start = -1
+  let end = -1
+  let gap = 0
+  for (let i = 0; i < columns.length; i++) {
+    if (columns[i] >= (start < 0 ? 8 : 3)) {
+      if (start < 0) start = i
+      end = i
+      gap = 0
+      continue
+    }
+    if (start < 0) continue
+    gap++
+    if (gap < 8) continue
+    if (end - start >= 18) break
+    start = -1
+    end = -1
+    gap = 0
+  }
+  if (start < 0 || end - start < 18) return null
+  const minX = x0 + start
+  const maxX = x0 + end
+  let minY = y1
+  let maxY = y0
+  let hits = 0
+  for (let y = y0; y < y1; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const i = (y * width + x) * 4
+      if (!isLogoPixel(data[i], data[i + 1], data[i + 2])) continue
+      hits++
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+  }
+  if (hits < 40 || maxY <= minY) return null
+  const pad = Math.max(4, Math.round(width * 0.004))
+  const size = Math.max(maxX - minX + 1, maxY - minY + 1) + pad * 2
+  const x = Math.max(0, Math.round((minX + maxX) / 2 - size / 2))
+  const y = Math.max(0, Math.round((minY + maxY) / 2 - size / 2))
+  if (x + size > width || y + size > image.height) return null
+  return { x, y, size }
+}
+
+/** Crop the selected faction emblem from a Reputation & Career screenshot. */
+export async function cropFactionLogo(file: File | Blob): Promise<string> {
+  const bitmap = await createImageBitmap(file)
+  try {
+    const canvas = document.createElement('canvas')
+    const ctx = drawSource(bitmap, canvas)
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const top = selectedFactionTop(pixels)
+    if (top < 0) return ''
+    const bottom = Math.min(
+      factionCardBottom(pixels, top),
+      top + Math.round(canvas.height * 0.08),
+    )
+    const box = logoBox(pixels, top, Math.max(bottom, top + Math.round(canvas.height * 0.055)))
+    const size = box?.size ?? Math.max(24, Math.round(canvas.width * 0.0334))
+    const sx = box?.x ?? Math.round(canvas.width * 0.0854)
+    const sy = box?.y ?? top + Math.round(canvas.height * 0.0093)
+    if (sx + size > canvas.width || sy + size > canvas.height) return ''
+    const out = document.createElement('canvas')
+    out.width = 72
+    out.height = 72
+    const outCtx = out.getContext('2d')
+    if (!outCtx) return ''
+    outCtx.imageSmoothingEnabled = true
+    outCtx.drawImage(bitmap, sx, sy, size, size, 0, 0, 72, 72)
+    if (!logoLooksUseful(outCtx.getImageData(0, 0, 72, 72))) return ''
+    return out.toDataURL('image/jpeg', 0.88)
+  } finally {
+    bitmap.close()
+  }
 }
 
 function parseRanks(text: string): string[] {
@@ -535,7 +711,7 @@ export function summarizeRepReading(reading: FactionRepReading): string {
   const track = reading.track ? ` · ${reading.track}` : ''
   const rank = reading.rank || 'rank unread'
   const standing = reading.standing ? ` · ${reading.standing}` : ''
-  return `${faction}${track}${standing} · ${rank} · ${pct}`
+  return `${faction}${standing}${track} · ${rank} · ${pct}`
 }
 
 export function imageLooksLikeRepPage(file: File | Blob): Promise<boolean> {

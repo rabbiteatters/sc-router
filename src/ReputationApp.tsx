@@ -9,6 +9,7 @@ import {
 import { loadStoredLanguagePack, setLanguagePack } from './lib/languagePack'
 import {
   canonicalFactionName,
+  cropFactionLogo,
   imageLooksLikeRepPage,
   readFactionRepImage,
   summarizeRepReading,
@@ -64,6 +65,7 @@ export function ReputationApp() {
       }
       const faction = canonicalFactionName(reading.faction) || reading.faction
       const summary = summarizeRepReading({ ...reading, faction })
+      const logo = await cropFactionLogo(file)
       setStore((prev) =>
         recordFactionScan(
           prev,
@@ -75,6 +77,7 @@ export function ReputationApp() {
             rank: reading.rank,
             progress: reading.progress,
             screenshot,
+            logo,
           },
           summary,
         ),

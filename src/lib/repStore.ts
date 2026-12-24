@@ -1,4 +1,4 @@
-import { inferRepTrack, REP_TRACKS } from './repOcr'
+import { inferRepTrack, ranksForTrack, REP_TRACKS } from './repOcr'
 
 export interface FactionRepScan {
   at: number
@@ -9,6 +9,7 @@ export interface FactionRepScan {
   /** 0–1 fill of the current rank bar. */
   progress: number
   screenshot?: string
+  logo?: string
 }
 
 export interface FactionRepRecord {
@@ -19,6 +20,7 @@ export interface FactionRepRecord {
   progress: number
   updatedAt: number
   history: FactionRepScan[]
+  logo?: string
 }
 
 export interface FactionRepStore {
@@ -112,7 +114,12 @@ function readScan(
     progress: clampProgress(Number(scan.progress)),
   }
   if (typeof scan.screenshot === 'string') next.screenshot = scan.screenshot
+  if (typeof scan.logo === 'string' && scan.logo.startsWith('data:image/')) next.logo = scan.logo
   return next
+}
+
+function readLogo(value: unknown): string {
+  return typeof value === 'string' && value.startsWith('data:image/') ? value : ''
 }
 
 export function loadFactionReps(
@@ -156,6 +163,7 @@ export function loadFactionReps(
           progress: latest ? latest.progress : clampProgress(Number(row.progress)),
           updatedAt: latest?.at || Number(row.updatedAt) || 0,
           history: ordered,
+          logo: readLogo(row.logo) || latest?.logo || '',
         })
       }
     }
@@ -171,13 +179,22 @@ export function loadFactionReps(
       const older = newer === row ? prev : row
       merged.set(key, {
         ...newer,
+        logo: newer.logo || older.logo,
         history: [...older.history, ...newer.history]
           .sort((a, b) => a.at - b.at)
           .slice(-HISTORY_LIMIT),
       })
     }
+    const factions = [...merged.values()]
+    const logos = new Map<string, string>()
+    for (const row of factions) {
+      if (row.logo) logos.set(factionKey(row.faction), row.logo)
+    }
     return {
-      factions: sortFactionReps([...merged.values()], 'name'),
+      factions: sortFactionReps(
+        factions.map((row) => ({ ...row, logo: row.logo || logos.get(factionKey(row.faction)) || '' })),
+        'name',
+      ),
       lastScanAt: Number(parsed.lastScanAt) || 0,
       lastMessage: typeof parsed.lastMessage === 'string' ? parsed.lastMessage : '',
     }
@@ -205,6 +222,12 @@ export function recordFactionScan(
   }
   const key = recordKey(faction, track)
   const existing = store.factions.find((row) => recordKey(row.faction, row.track) === key)
+  const previousLogo =
+    existing?.logo ||
+    store.factions.find((row) => factionKey(row.faction) === factionKey(faction))?.logo ||
+    ''
+  const logo = nextScan.logo || previousLogo
+  if (logo) nextScan.logo = logo
   const history = [...(existing?.history ?? []), nextScan].slice(-HISTORY_LIMIT)
   const record: FactionRepRecord = {
     faction: faction || existing?.faction || '',
@@ -214,12 +237,15 @@ export function recordFactionScan(
     progress: nextScan.progress,
     updatedAt: nextScan.at,
     history,
+    logo,
   }
+  const others = store.factions
+    .filter((row) => recordKey(row.faction, row.track) !== key)
+    .map((row) =>
+      factionKey(row.faction) === factionKey(faction) && logo ? { ...row, logo } : row,
+    )
   const next = {
-    factions: sortFactionReps(
-      [record, ...store.factions.filter((row) => recordKey(row.faction, row.track) !== key)],
-      'name',
-    ),
+    factions: sortFactionReps([record, ...others], 'name'),
     lastScanAt: nextScan.at,
     lastMessage: message,
   }
@@ -234,6 +260,39 @@ export function previousScan(record: FactionRepRecord): FactionRepScan | null {
 
 export function formatRepProgress(progress: number): string {
   return `${Math.round(clampProgress(progress) * 100)}%`
+}
+
+/** 1-based place on the track ladder. Applicant and Trainee are rank 1. */
+export function repRankNumber(track: string, rank: string): number {
+  const key = rank.replace(/\s+/g, ' ').trim().toLowerCase()
+  if (!key) return 0
+  const index = ranksForTrack(track).findIndex((name) => name.toLowerCase() === key)
+  return index >= 0 ? index + 1 : 0
+}
+
+export function formatRepRank(track: string, rank: string): string {
+  const name = rank || 'Rank unread'
+  const number = repRankNumber(track, rank)
+  return number ? `Rank ${number} · ${name}` : name
+}
+
+/** Colour shifts from blue through green toward gold as the rank and bar rise. */
+export function repProgressColor(track: string, rank: string, progress: number): string {
+  const steps = Math.max(1, ranksForTrack(track).length)
+  const number = repRankNumber(track, rank)
+  const climbed = number > 0 ? number - 1 : 0
+  const t = Math.min(1, Math.max(0, (climbed + clampProgress(progress)) / steps))
+  const hue = Math.round(208 - t * 168)
+  const light = Math.round(46 + t * 12)
+  return `hsl(${hue} 64% ${light}%)`
+}
+
+export function factionStanding(tracks: FactionRepRecord[]): string {
+  return [...tracks].sort((a, b) => b.updatedAt - a.updatedAt).find((row) => row.standing)?.standing ?? ''
+}
+
+export function factionLogo(tracks: FactionRepRecord[]): string {
+  return tracks.find((row) => row.logo)?.logo ?? ''
 }
 
 export function describeRepDelta(

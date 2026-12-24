@@ -29,7 +29,7 @@
 }
 
 .rep-topbar {
-  max-width: 52rem;
+  max-width: 72rem;
   margin: 0 auto;
   padding: 1.15rem 1.25rem 0.85rem;
   display: flex;
@@ -56,7 +56,7 @@
 }
 
 .rep-shell {
-  max-width: 52rem;
+  max-width: 72rem;
   margin: 0 auto;
   padding: 0.35rem 1.25rem 2.5rem;
   display: grid;
@@ -164,25 +164,159 @@ button.ghost:disabled {
   padding: 0.28rem 0.4rem;
 }
 
-.faction-rep-list,
-.faction-rep-group > ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.faction-rep-layout {
   display: grid;
-  gap: 0.85rem;
+  grid-template-columns: 19.5rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
 }
 
-.faction-rep-list {
-  gap: 1.1rem;
+.faction-rep-layout.is-collapsed {
+  grid-template-columns: 5.6rem minmax(0, 1fr);
 }
 
-.faction-rep-group h3 {
-  margin: 0 0 0.55rem;
+.faction-rep-layout.is-collapsed .faction-rep-side-head {
+  justify-content: center;
+}
+
+.faction-rep-layout.is-collapsed .faction-rep-collapse {
+  width: 100%;
+}
+
+.faction-rep-layout.is-collapsed .faction-rep-side-item {
+  justify-content: center;
+}
+
+.faction-rep-side {
+  min-width: 0;
+  border: 1px solid rgba(148, 176, 196, 0.12);
+  border-radius: 10px;
+  padding: 0.7rem;
+  background: rgba(10, 16, 22, 0.28);
+}
+
+.faction-rep-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-bottom: 0.55rem;
+}
+
+.faction-rep-side-head h3,
+.faction-rep-detail-head h3 {
+  margin: 0;
   font-family: var(--font-display);
   font-size: 0.95rem;
   letter-spacing: 0.04em;
   color: var(--fog);
+}
+
+.faction-rep-collapse {
+  padding: 0.28rem 0.5rem;
+  font-size: 0.74rem;
+}
+
+.faction-rep-side-list,
+.faction-rep-side-tracks,
+.faction-rep-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.faction-rep-side-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.35rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.faction-rep-side-item.is-selected {
+  border-color: rgba(78, 207, 126, 0.45);
+  background: rgba(78, 207, 126, 0.08);
+}
+
+.faction-rep-side-copy {
+  min-width: 0;
+  display: grid;
+  gap: 0.1rem;
+}
+
+.faction-rep-side-copy strong {
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  letter-spacing: 0.03em;
+}
+
+.faction-rep-side-copy span,
+.faction-rep-standing {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.faction-rep-side-tracks {
+  margin: 0.15rem 0 0.35rem 2.7rem;
+  gap: 0.25rem;
+}
+
+.faction-rep-side-tracks li {
+  display: grid;
+  gap: 0.05rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.faction-rep-mark {
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 6px;
+  object-fit: cover;
+  background: rgba(8, 12, 16, 0.7);
+  flex: 0 0 auto;
+}
+
+.faction-rep-mark.is-fallback {
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: var(--fog);
+}
+
+.faction-rep-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-bottom: 0.85rem;
+}
+
+.faction-rep-detail-head .faction-rep-mark {
+  width: 3rem;
+  height: 3rem;
+}
+
+.faction-rep-list {
+  gap: 1rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
 }
 
 .faction-rep-row {
@@ -200,7 +334,6 @@ button.ghost:disabled {
 
 .faction-rep-pct {
   font-variant-numeric: tabular-nums;
-  color: var(--mint);
 }
 
 .faction-rep-bar {
@@ -214,7 +347,6 @@ button.ghost:disabled {
 .faction-rep-bar > i {
   display: block;
   height: 100%;
-  background: var(--mint, #48b46e);
 }
 
 .faction-rep-delta {
@@ -237,6 +369,13 @@ button.ghost:disabled {
   gap: 0.5rem;
   color: var(--muted);
   font-size: 0.76rem;
+}
+
+@media (max-width: 760px) {
+  .faction-rep-layout,
+  .faction-rep-layout.is-collapsed {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 640px) {

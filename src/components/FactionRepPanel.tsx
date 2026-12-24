@@ -1,9 +1,14 @@
 import { useMemo, useState } from 'react'
 import {
   describeRepDelta,
+  factionLogo,
+  factionStanding,
   formatRepProgress,
+  formatRepRank,
   previousScan,
+  repProgressColor,
   sortFactionReps,
+  type FactionRepRecord,
   type FactionRepSort,
   type FactionRepStore,
 } from '../lib/repStore'
@@ -17,9 +22,35 @@ interface Props {
   showScanButton?: boolean
 }
 
+interface FactionGroup {
+  faction: string
+  tracks: FactionRepRecord[]
+  standing: string
+  logo: string
+}
+
 function formatWhen(at: number): string {
   if (!at) return ''
   return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function factionInitials(name: string): string {
+  const parts = name.split(/\s+/).filter(Boolean)
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('')
+}
+
+function FactionMark({ faction, logo }: { faction: string; logo: string }) {
+  if (logo) {
+    return <img className="faction-rep-mark" src={logo} alt="" />
+  }
+  return (
+    <span className="faction-rep-mark is-fallback" aria-hidden>
+      {factionInitials(faction)}
+    </span>
+  )
 }
 
 export function FactionRepPanel({
@@ -31,16 +62,41 @@ export function FactionRepPanel({
   showScanButton = true,
 }: Props) {
   const [sort, setSort] = useState<FactionRepSort>('name')
+  const [sideOpen, setSideOpen] = useState(true)
+  const [selected, setSelected] = useState('')
+  const [seenScanAt, setSeenScanAt] = useState(store.lastScanAt)
+  const [openFactions, setOpenFactions] = useState<Record<string, boolean>>({})
   const factions = useMemo(() => sortFactionReps(store.factions, sort), [store.factions, sort])
   const groups = useMemo(() => {
-    const next: Array<{ faction: string; tracks: typeof factions }> = []
+    const next: FactionGroup[] = []
     for (const row of factions) {
       const current = next.at(-1)
       if (current && current.faction === row.faction) current.tracks.push(row)
-      else next.push({ faction: row.faction, tracks: [row] })
+      else next.push({ faction: row.faction, tracks: [row], standing: '', logo: '' })
     }
-    return next
+    return next.map((group) => ({
+      ...group,
+      standing: factionStanding(group.tracks),
+      logo: factionLogo(group.tracks),
+    }))
   }, [factions])
+
+  if (store.lastScanAt !== seenScanAt) {
+    setSeenScanAt(store.lastScanAt)
+    const latest = store.factions.find((row) => row.updatedAt === store.lastScanAt)
+    if (latest) {
+      setSelected(latest.faction)
+      setOpenFactions((prev) => ({ ...prev, [latest.faction]: true }))
+    }
+  }
+
+  const active =
+    groups.find((group) => group.faction === selected) ?? groups[0]
+
+  function toggleFaction(faction: string) {
+    setSelected(faction)
+    setOpenFactions((prev) => ({ ...prev, [faction]: !(prev[faction] ?? faction === selected) }))
+  }
 
   return (
     <section className="panel faction-rep-panel" aria-live="polite">
@@ -77,60 +133,111 @@ export function FactionRepPanel({
       {(status || store.lastMessage) && (
         <p className="faction-rep-status">{status || store.lastMessage}</p>
       )}
-      {groups.length ? (
-        <ul className="faction-rep-list">
-          {groups.map((group) => (
-            <li key={group.faction} className="faction-rep-group">
-              <h3>{group.faction}</h3>
-              <ul>
-                {group.tracks.map((row) => {
-                  const prev = previousScan(row)
-                  const history = [...row.history].reverse().slice(0, 4)
-                  return (
-                    <li key={`${row.faction}|${row.track}`}>
-                      <div className="faction-rep-row">
-                        <strong>{row.track || 'Reputation'}</strong>
-                        <span>
-                          {row.rank || 'Rank unread'}
-                          {row.standing ? ` · ${row.standing}` : ''}
+      {groups.length && active ? (
+        <div className={`faction-rep-layout${sideOpen ? '' : ' is-collapsed'}`}>
+          <aside className="faction-rep-side">
+            <div className="faction-rep-side-head">
+              {sideOpen ? <h3>Factions</h3> : <span className="sr-only">Factions</span>}
+              <button
+                type="button"
+                className="ghost faction-rep-collapse"
+                aria-expanded={sideOpen}
+                onClick={() => setSideOpen((open) => !open)}
+              >
+                {sideOpen ? 'Collapse' : 'Open'}
+              </button>
+            </div>
+            <ul className="faction-rep-side-list">
+              {groups.map((group) => {
+                const expanded = openFactions[group.faction] ?? group.faction === active.faction
+                return (
+                  <li key={group.faction}>
+                    <button
+                      type="button"
+                      className={`faction-rep-side-item${group.faction === active.faction ? ' is-selected' : ''}`}
+                      aria-expanded={sideOpen ? expanded : undefined}
+                      onClick={() => toggleFaction(group.faction)}
+                    >
+                      <FactionMark faction={group.faction} logo={group.logo} />
+                      {sideOpen ? (
+                        <span className="faction-rep-side-copy">
+                          <strong>{group.faction}</strong>
+                          {group.standing ? <span>{group.standing}</span> : null}
                         </span>
-                        <span className="faction-rep-pct">{formatRepProgress(row.progress)}</span>
-                      </div>
-                      <div
-                        className="faction-rep-bar"
-                        role="meter"
-                        aria-label={`${row.faction} ${row.track} ${row.rank} progress`}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={Math.round(row.progress * 100)}
-                      >
-                        <i style={{ width: formatRepProgress(row.progress) }} />
-                      </div>
-                      <p className="faction-rep-delta">
-                        {describeRepDelta(row, prev)}
-                        {row.updatedAt ? ` · ${formatWhen(row.updatedAt)}` : ''}
-                      </p>
-                      {history.length > 1 ? (
-                        <ol className="faction-rep-history">
-                          {history.map((scan) => (
-                            <li key={`${scan.at}-${scan.track}-${scan.progress}`}>
-                              <span>{formatWhen(scan.at)}</span>
-                              <span>
-                                {scan.rank || 'Rank unread'}
-                                {scan.standing ? ` · ${scan.standing}` : ''}
-                              </span>
-                              <span>{formatRepProgress(scan.progress)}</span>
-                            </li>
-                          ))}
-                        </ol>
                       ) : null}
-                    </li>
-                  )
-                })}
-              </ul>
-            </li>
-          ))}
-        </ul>
+                    </button>
+                    {sideOpen && expanded ? (
+                      <ul className="faction-rep-side-tracks">
+                        {group.tracks.map((row) => (
+                          <li key={`${row.faction}|${row.track}`}>
+                            <span>{row.track || 'Reputation'}</span>
+                            <span style={{ color: repProgressColor(row.track, row.rank, row.progress) }}>
+                              {formatRepRank(row.track, row.rank)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+          </aside>
+          <div className="faction-rep-detail">
+            <header className="faction-rep-detail-head">
+              <FactionMark faction={active.faction} logo={active.logo} />
+              <div>
+                <h3>{active.faction}</h3>
+                {active.standing ? <p className="faction-rep-standing">{active.standing}</p> : null}
+              </div>
+            </header>
+            <ul className="faction-rep-list">
+              {active.tracks.map((row) => {
+                const prev = previousScan(row)
+                const history = [...row.history].reverse().slice(0, 4)
+                const color = repProgressColor(row.track, row.rank, row.progress)
+                return (
+                  <li key={`${row.faction}|${row.track}`}>
+                    <div className="faction-rep-row">
+                      <strong>{row.track || 'Reputation'}</strong>
+                      <span>{formatRepRank(row.track, row.rank)}</span>
+                      <span className="faction-rep-pct" style={{ color }}>
+                        {formatRepProgress(row.progress)}
+                      </span>
+                    </div>
+                    <div
+                      className="faction-rep-bar"
+                      role="meter"
+                      aria-label={`${row.faction} ${row.track} ${formatRepRank(row.track, row.rank)} progress`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(row.progress * 100)}
+                    >
+                      <i style={{ width: formatRepProgress(row.progress), background: color }} />
+                    </div>
+                    <p className="faction-rep-delta">
+                      {describeRepDelta(row, prev)}
+                      {row.updatedAt ? ` · ${formatWhen(row.updatedAt)}` : ''}
+                    </p>
+                    {history.length > 1 ? (
+                      <ol className="faction-rep-history">
+                        {history.map((scan) => (
+                          <li key={`${scan.at}-${scan.track}-${scan.progress}`}>
+                            <span>{formatWhen(scan.at)}</span>
+                            <span>{formatRepRank(scan.track || row.track, scan.rank)}</span>
+                            <span style={{ color: repProgressColor(scan.track || row.track, scan.rank, scan.progress) }}>
+                              {formatRepProgress(scan.progress)}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </div>
       ) : (
         <p className="empty">No faction scans yet.</p>
       )}
