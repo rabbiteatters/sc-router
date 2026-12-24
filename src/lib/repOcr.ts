@@ -24,6 +24,8 @@ export interface FactionRepReading {
   track: string
   standing: string
   rank: string
+  /** Rank the current bar is filling toward. Empty at the top of the ladder. */
+  nextRank: string
   progress: number
   ranks: string[]
   bars: RankBar[]
@@ -102,7 +104,7 @@ const SECURITY_RANKS_LOW = [
   'Elite Security Contractor',
 ]
 
-const BOUNTY_RANKS_LOW = [
+const GUILD_RANKS_LOW = [
   'Applicant',
   'Probationary Guild Member',
   'Junior Guild Member',
@@ -110,6 +112,10 @@ const BOUNTY_RANKS_LOW = [
   'Senior Guild Member',
   'Veteran Guild Member',
   'Guild Steward',
+]
+
+const TRACKER_RANKS_LOW = [
+  'Applicant',
   'Tracker Trainee',
   'Associate Tracker',
   'Tracker',
@@ -117,6 +123,8 @@ const BOUNTY_RANKS_LOW = [
   'Senior Tracker',
   'Master Tracker',
 ]
+
+const BOUNTY_RANKS_LOW = [...GUILD_RANKS_LOW, ...TRACKER_RANKS_LOW.slice(1)]
 
 const EXTRA_RANKS = [
   ...HAULING_RANKS_LOW,
@@ -142,16 +150,87 @@ function drawSource(
   return ctx
 }
 
+function alignsWithColumn(x: number, columns: number[]): boolean {
+  return columns.some((column) => Math.abs(column - x) <= 20)
+}
+
+/** Four rank-card columns. Not Eligible can leave the first column empty. */
+function rankColumns(width: number, anchors: number[]): number[] {
+  const pitch = Math.round(width * 0.126)
+  const fallback = Math.round(width * 0.3854)
+  let start = fallback
+  if (anchors.length) {
+    const anchor = Math.min(...anchors)
+    const index = Math.max(0, Math.min(3, Math.round((anchor - fallback) / pitch)))
+    start = anchor - index * pitch
+  }
+  return [0, 1, 2, 3].map((column) => start + column * pitch)
+}
+
+function onRankRow(y: number, height: number): boolean {
+  const first = y >= height * 0.42 && y <= height * 0.5
+  const second = y >= height * 0.64 && y <= height * 0.72
+  return first || second
+}
+
+function isFramePixel(r: number, g: number, b: number): boolean {
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return lum > 150 && g > 140 && b > 130
+}
+
+/** Bright top edge of the selected rank card. */
+function findSelectedCard(image: ImageData): { left: number; top: number } | null {
+  const { width, height, data } = image
+  const y0 = Math.floor(height * 0.3)
+  const y1 = Math.floor(height * 0.62)
+  const x0 = Math.floor(width * 0.34)
+  const x1 = Math.floor(width * 0.9)
+  const minW = Math.round(width * 0.09)
+  const maxW = Math.round(width * 0.13)
+  let best: { left: number; top: number; w: number } | null = null
+  for (let y = y0; y < y1; y++) {
+    let start = -1
+    for (let x = x0; x <= x1; x++) {
+      const i = (y * width + x) * 4
+      const hit = x < x1 && isFramePixel(data[i], data[i + 1], data[i + 2])
+      if (hit && start < 0) start = x
+      if (!hit && start >= 0) {
+        const w = x - start
+        if (w >= minW && w <= maxW && (!best || y < best.top)) {
+          best = { left: start, top: y, w }
+        }
+        start = -1
+      }
+    }
+  }
+  return best ? { left: best.left, top: best.top } : null
+}
+
+function columnIndex(x: number, columns: number[]): number {
+  let best = 0
+  let bestDist = Infinity
+  for (let i = 0; i < columns.length; i++) {
+    const dist = Math.abs(columns[i] - x)
+    if (dist < bestDist) {
+      best = i
+      bestDist = dist
+    }
+  }
+  return bestDist <= 28 ? best : -1
+}
+
 /** Thin green rank bars on the standing cards, in reading order. */
 export function findRankBars(image: ImageData): RankBar[] {
   const { width, height, data } = image
   const x0 = Math.floor(width * 0.32)
   const x1 = Math.floor(width * 0.92)
-  const y0 = Math.floor(height * 0.22)
-  const y1 = Math.floor(height * 0.82)
-  const minBar = Math.max(36, Math.round(width * 0.035))
-  const maxBar = Math.round(width * 0.12)
+  const y0 = Math.floor(height * 0.36)
+  const y1 = Math.floor(height * 0.78)
+  const minRun = Math.max(4, Math.round(width * 0.002))
+  const maxBar = Math.round(width * 0.09)
   const maxBarH = Math.max(4, Math.round(height * 0.012))
+  const minBarH = Math.max(3, Math.round(height * 0.003))
+  const expected = Math.round(width * 0.067)
 
   type Run = { x: number; y: number; w: number }
   const runs: Run[] = []
@@ -163,7 +242,7 @@ export function findRankBars(image: ImageData): RankBar[] {
       if (green && start < 0) start = x
       if (!green && start >= 0) {
         const w = x - start
-        if (w >= minBar && w <= maxBar) runs.push({ x: start, y, w })
+        if (w >= minRun && w <= maxBar) runs.push({ x: start, y, w })
         start = -1
       }
     }
@@ -180,11 +259,11 @@ export function findRankBars(image: ImageData): RankBar[] {
     }
   }
 
-  const bars: RankBar[] = []
-  const minBarH = Math.max(4, Math.round(height * 0.004))
+  type Merged = { x: number; w: number; y: number; h: number }
+  const candidates: Merged[] = []
   for (const band of bands) {
     if (band.h > maxBarH || band.h < minBarH) continue
-    const merged: { x: number; w: number; y: number }[] = []
+    const merged: Merged[] = []
     const sorted = [...band.runs].sort((a, b) => a.x - b.x)
     for (const run of sorted) {
       const hit = merged.find(
@@ -195,40 +274,61 @@ export function findRankBars(image: ImageData): RankBar[] {
         hit.x = Math.min(hit.x, run.x)
         hit.w = end - hit.x
       } else {
-        merged.push({ x: run.x, w: run.w, y: band.y })
+        merged.push({ x: run.x, w: run.w, y: band.y, h: band.h })
       }
     }
-    if (merged.length < 1) continue
-    const full = Math.max(...merged.map((m) => m.w))
-    if (full < minBar) continue
-    for (const m of merged) {
-      bars.push({
-        x: m.x,
-        y: band.y,
-        w: full,
-        h: band.h,
-        fill: Math.min(1, m.w / full),
-        selected: false,
-      })
-    }
+    candidates.push(...merged)
+  }
+
+  const completed = candidates.filter((bar) => bar.w >= expected * 0.92)
+  const fullWidth = completed.length
+    ? [...completed.map((bar) => bar.w)].sort((a, b) => a - b)[Math.floor(completed.length / 2)]
+    : expected
+  const columns = [
+    ...rankColumns(
+      width,
+      completed.map((bar) => bar.x),
+    ),
+    ...completed.map((bar) => bar.x),
+  ]
+
+  const bars: RankBar[] = []
+  for (const bar of candidates) {
+    if (!onRankRow(bar.y, height) || !alignsWithColumn(bar.x, columns)) continue
+    if (bar.w < minRun) continue
+    bars.push({
+      x: bar.x,
+      y: bar.y,
+      w: fullWidth,
+      h: bar.h,
+      fill: Math.min(1, bar.w / fullWidth),
+      selected: false,
+    })
   }
 
   bars.sort((a, b) => a.y - b.y || a.x - b.x)
 
-  // Card frames are wider than the rank bars; keep the common bar width.
-  if (bars.length >= 2) {
-    const widths = bars.map((bar) => bar.w).sort((a, b) => a - b)
-    const mid = widths[Math.floor(widths.length / 2)]
-    for (let i = bars.length - 1; i >= 0; i--) {
-      if (Math.abs(bars[i].w - mid) > mid * 0.28) bars.splice(i, 1)
+  // A newly reached rank can be selected before its bar has any fill.
+  const selectedCard = findSelectedCard(image)
+  if (selectedCard && bars.length) {
+    const grid = rankColumns(width, bars.map((bar) => bar.x))
+    const selectedColumn = columnIndex(selectedCard.left + Math.round(width * 0.02), grid)
+    const firstColumn = columnIndex(bars[0].x, grid)
+    const selectedRow = selectedCard.top > height * 0.45 ? 1 : 0
+    const skip = firstColumn > 0 ? firstColumn : 0
+    const selectedRank =
+      selectedColumn >= 0 && firstColumn >= 0 ? selectedRow * 4 + selectedColumn - skip : -1
+    if (selectedRank === bars.length) {
+      const rowY = selectedRow ? Math.round(height * 0.678) : Math.round(height * 0.448)
+      bars.push({
+        x: grid[selectedColumn] ?? selectedCard.left,
+        y: rowY,
+        w: fullWidth,
+        h: 4,
+        fill: 0,
+        selected: true,
+      })
     }
-  }
-
-  // A lone bar has no completed sibling to define full width, so use the usual card bar width.
-  if (bars.length === 1) {
-    const expected = Math.max(bars[0].w, Math.round(width * 0.067))
-    bars[0].fill = Math.min(1, bars[0].w / expected)
-    bars[0].w = expected
   }
 
   // Selected card has a bright green frame around the current rank.
@@ -263,11 +363,8 @@ export function looksLikeRepPage(bars: RankBar[], text = ''): boolean {
 
 function currentBar(bars: RankBar[]): RankBar | null {
   if (!bars.length) return null
-  const selected = bars.find((bar) => bar.selected)
-  if (selected) return selected
-  const partial = [...bars].reverse().find((bar) => bar.fill > 0.04 && bar.fill < 0.97)
-  if (partial) return partial
-  return [...bars].reverse().find((bar) => bar.fill >= 0.97) ?? bars[0]
+  // Completed ranks stay full. The current rank is the furthest card that still has a bar.
+  return bars[bars.length - 1]
 }
 
 function cleanLine(text: string): string {
@@ -345,10 +442,14 @@ export function inferRepTrack(rank: string, ranks: string[] = [], text = ''): st
   return ''
 }
 
-export function ranksForTrack(track: string): string[] {
+export function ranksForTrack(track: string, hint: string | string[] = ''): string[] {
   if (track === 'Hauling') return HAULING_RANKS_LOW
   if (track === 'Security') return SECURITY_RANKS_LOW
-  if (track === 'Bounty Hunting') return BOUNTY_RANKS_LOW
+  if (track === 'Bounty Hunting') {
+    const hay = (Array.isArray(hint) ? hint.join(' ') : hint).toLowerCase()
+    if (hay.includes('tracker')) return TRACKER_RANKS_LOW
+    return GUILD_RANKS_LOW
+  }
   return COURIER_RANKS_LOW
 }
 
@@ -630,6 +731,7 @@ export async function readFactionRepImage(
       track: '',
       standing: '',
       rank: '',
+      nextRank: '',
       progress: 0,
       ranks: [],
       bars,
@@ -672,27 +774,29 @@ export async function readFactionRepImage(
       parseRepTrack(rankText) ||
       parseRepTrack(headerText) ||
       inferRepTrack('', ranks, '')
-    const ladder = ranksForTrack(track)
+    const resolvedTrack = track || inferRepTrack('', ranks, text)
+    const ladder = ranksForTrack(resolvedTrack, ranks)
     const rank =
-      (ranks.length === bars.length && rankIndex >= 0 ? ranks[rankIndex] : undefined) ||
       (rankIndex >= 0 ? ladder[rankIndex] : undefined) ||
+      (ranks.length === bars.length && rankIndex >= 0 ? ranks[rankIndex] : undefined) ||
       (rankIndex >= 0 ? ranks[rankIndex] : undefined) ||
       parseCourierRank(rankText) ||
       ''
+    const nextRank = rankIndex >= 0 ? (ladder[rankIndex + 1] ?? '') : ''
     const faction =
       canonicalFactionName(parseFactionName(factionText) || parseFactionName(headerText))
     const standing =
       parseStanding(standingText) || parseStanding(headerText) || parseStanding(factionText)
-    const resolvedTrack = track || inferRepTrack(rank, ranks, text)
     const isRepPage =
       looksLikeRepPage(bars, text) && Boolean(faction || ranks.length || resolvedTrack)
     onProgress?.({ status: 'Reputation read', progress: 1 })
     return {
       isRepPage,
       faction,
-      track: resolvedTrack,
+      track: resolvedTrack || inferRepTrack(rank, ranks, text),
       standing,
       rank,
+      nextRank,
       progress: bar?.fill ?? 0,
       ranks,
       bars,
@@ -711,7 +815,8 @@ export function summarizeRepReading(reading: FactionRepReading): string {
   const track = reading.track ? ` · ${reading.track}` : ''
   const rank = reading.rank || 'rank unread'
   const standing = reading.standing ? ` · ${reading.standing}` : ''
-  return `${faction}${standing}${track} · ${rank} · ${pct}`
+  const next = reading.nextRank ? ` to ${reading.nextRank}` : ''
+  return `${faction}${standing}${track} · ${rank} · ${pct}${next}`
 }
 
 export function imageLooksLikeRepPage(file: File | Blob): Promise<boolean> {

@@ -6,6 +6,8 @@ export interface FactionRepScan {
   track: string
   standing: string
   rank: string
+  /** Rank the current bar is filling toward. */
+  nextRank?: string
   /** 0–1 fill of the current rank bar. */
   progress: number
   screenshot?: string
@@ -17,6 +19,7 @@ export interface FactionRepRecord {
   track: string
   standing: string
   rank: string
+  nextRank?: string
   progress: number
   updatedAt: number
   history: FactionRepScan[]
@@ -113,6 +116,8 @@ function readScan(
     rank,
     progress: clampProgress(Number(scan.progress)),
   }
+  const nextRank = String(scan.nextRank ?? '').trim() || nextRepRank(next.track, rank)
+  if (nextRank) next.nextRank = nextRank
   if (typeof scan.screenshot === 'string') next.screenshot = scan.screenshot
   if (typeof scan.logo === 'string' && scan.logo.startsWith('data:image/')) next.logo = scan.logo
   return next
@@ -160,6 +165,13 @@ export function loadFactionReps(
           track: latest?.track || normalizeTrack(String(row.track ?? ''), String(row.rank ?? '')),
           standing: latest?.standing || String(row.standing ?? ''),
           rank: latest?.rank || String(row.rank ?? ''),
+          nextRank:
+            latest?.nextRank ||
+            String(row.nextRank ?? '') ||
+            nextRepRank(
+              latest?.track || normalizeTrack(String(row.track ?? ''), String(row.rank ?? '')),
+              latest?.rank || String(row.rank ?? ''),
+            ),
           progress: latest ? latest.progress : clampProgress(Number(row.progress)),
           updatedAt: latest?.at || Number(row.updatedAt) || 0,
           history: ordered,
@@ -228,12 +240,14 @@ export function recordFactionScan(
     ''
   const logo = nextScan.logo || previousLogo
   if (logo) nextScan.logo = logo
+  if (!nextScan.nextRank) nextScan.nextRank = nextRepRank(track, nextScan.rank)
   const history = [...(existing?.history ?? []), nextScan].slice(-HISTORY_LIMIT)
   const record: FactionRepRecord = {
     faction: faction || existing?.faction || '',
     track,
     standing: nextScan.standing || existing?.standing || '',
     rank: nextScan.rank || existing?.rank || '',
+    nextRank: nextScan.nextRank || nextRepRank(track, nextScan.rank || existing?.rank || ''),
     progress: nextScan.progress,
     updatedAt: nextScan.at,
     history,
@@ -266,7 +280,7 @@ export function formatRepProgress(progress: number): string {
 export function repRankNumber(track: string, rank: string): number {
   const key = rank.replace(/\s+/g, ' ').trim().toLowerCase()
   if (!key) return 0
-  const index = ranksForTrack(track).findIndex((name) => name.toLowerCase() === key)
+  const index = ranksForTrack(track, rank).findIndex((name) => name.toLowerCase() === key)
   return index >= 0 ? index + 1 : 0
 }
 
@@ -276,9 +290,26 @@ export function formatRepRank(track: string, rank: string): string {
   return number ? `Rank ${number} · ${name}` : name
 }
 
+/** Next rank on this track, or empty when the current rank is the top. */
+export function nextRepRank(track: string, rank: string, hint = ''): string {
+  const key = rank.replace(/\s+/g, ' ').trim().toLowerCase()
+  if (!key) return ''
+  const ladder = ranksForTrack(track, hint || rank)
+  const index = ladder.findIndex((name) => name.toLowerCase() === key)
+  if (index < 0 || index >= ladder.length - 1) return ''
+  return ladder[index + 1]
+}
+
+export function formatRepNext(track: string, rank: string, progress: number, nextRank = ''): string {
+  const next = nextRank || nextRepRank(track, rank)
+  const pct = formatRepProgress(progress)
+  if (!next) return rank ? `${pct} · highest rank` : pct
+  return `${pct} to ${next}`
+}
+
 /** Colour shifts from blue through green toward gold as the rank and bar rise. */
 export function repProgressColor(track: string, rank: string, progress: number): string {
-  const steps = Math.max(1, ranksForTrack(track).length)
+  const steps = Math.max(1, ranksForTrack(track, rank).length)
   const number = repRankNumber(track, rank)
   const climbed = number > 0 ? number - 1 : 0
   const t = Math.min(1, Math.max(0, (climbed + clampProgress(progress)) / steps))

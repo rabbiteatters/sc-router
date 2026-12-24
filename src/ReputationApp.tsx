@@ -75,6 +75,7 @@ export function ReputationApp() {
             track: reading.track,
             standing: reading.standing,
             rank: reading.rank,
+            nextRank: reading.nextRank,
             progress: reading.progress,
             screenshot,
             logo,

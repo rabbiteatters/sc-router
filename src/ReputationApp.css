@@ -295,11 +295,21 @@ button.ghost:disabled {
   color: var(--fog);
 }
 
+.faction-rep-view-all .faction-rep-mark {
+  font-size: 0.62rem;
+}
+
 .faction-rep-detail-head {
   display: flex;
   align-items: center;
   gap: 0.7rem;
   margin-bottom: 0.85rem;
+}
+
+.faction-rep-group + .faction-rep-group {
+  margin-top: 1.15rem;
+  padding-top: 1.05rem;
+  border-top: 1px solid rgba(148, 176, 196, 0.12);
 }
 
 .faction-rep-detail-head .faction-rep-mark {
@@ -321,10 +331,14 @@ button.ghost:disabled {
 
 .faction-rep-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr) minmax(0, 1.1fr);
   gap: 0.5rem;
   align-items: baseline;
   font-size: 0.88rem;
+}
+
+.faction-rep-pct {
+  text-align: right;
 }
 
 .faction-rep-row strong {
