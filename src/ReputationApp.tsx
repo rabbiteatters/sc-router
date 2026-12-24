@@ -35,11 +35,10 @@ export function ReputationApp() {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [dragOver, setDragOver] = useState(false)
-  const busyRef = useRef(false)
-  const pendingFileRef = useRef<File | null>(null)
+  const queueRef = useRef<File[]>([])
+  const processingRef = useRef(false)
   const fileRef = useRef<HTMLInputElement>(null)
-  const handlePrintScreenFileRef = useRef<(file: File) => Promise<void>>(async () => {})
-  const scanDroppedImagesRef = useRef<(files: File[]) => Promise<void>>(async () => {})
+  const enqueueFilesRef = useRef<(files: File[], source: 'upload' | 'print') => void>(() => {})
 
   useEffect(() => {
     void loadStoredLanguagePack().then((pack) => {
@@ -47,64 +46,98 @@ export function ReputationApp() {
     })
   }, [])
 
-  async function scanFactionRep(file: File | Blob, screenshot?: string) {
-    if (busyRef.current) {
-      if (file instanceof File) pendingFileRef.current = file
-      return
+  async function scanFactionRep(file: File, screenshot?: string, batchLabel = ''): Promise<string> {
+    const reading = await readFactionRepImage(file, (progress) => {
+      setStatus(batchLabel ? `${batchLabel} · ${progress.status}` : progress.status)
+    })
+    if (!reading.isRepPage || !reading.faction) {
+      return 'Could not read faction reputation from that screenshot'
     }
+    const faction = canonicalFactionName(reading.faction) || reading.faction
+    const summary = summarizeRepReading({ ...reading, faction })
+    const logo = await cropFactionLogo(file)
+    setStore((prev) =>
+      recordFactionScan(
+        prev,
+        {
+          at: Date.now(),
+          faction,
+          track: reading.track,
+          standing: reading.standing,
+          rank: reading.rank,
+          nextRank: reading.nextRank,
+          progress: reading.progress,
+          screenshot,
+          logo,
+        },
+        summary,
+      ),
+    )
+    return summary
+  }
+
+  async function processQueue(source: 'upload' | 'print') {
+    if (processingRef.current) return
+    processingRef.current = true
     setBusy(true)
-    busyRef.current = true
-    setStatus('Scanning Reputation & Career…')
+    let scanned = 0
+    let skipped = 0
+    let failed = 0
+    let lastSummary = ''
     try {
-      const reading = await readFactionRepImage(file, (progress) => {
-        setStatus(progress.status)
-      })
-      if (!reading.isRepPage || !reading.faction) {
-        setStatus('Could not read faction reputation from that screenshot')
-        return
+      while (queueRef.current.length) {
+        const file = queueRef.current.shift()
+        if (!file) break
+        const done = scanned + skipped + failed
+        const total = done + 1 + queueRef.current.length
+        setStatus(total > 1 ? `Scanning ${done + 1} of ${total}…` : 'Scanning Reputation & Career…')
+        try {
+          if (!(await imageLooksLikeRepPage(file))) {
+            skipped++
+            continue
+          }
+          const summary = await scanFactionRep(
+            file,
+            file.name,
+            total > 1 ? `Scanning ${done + 1} of ${total}` : '',
+          )
+          if (summary.startsWith('Could not read')) failed++
+          else {
+            scanned++
+            lastSummary = summary
+          }
+        } catch (err) {
+          failed++
+          lastSummary = err instanceof Error ? err.message : 'Reputation scan failed'
+        }
       }
-      const faction = canonicalFactionName(reading.faction) || reading.faction
-      const summary = summarizeRepReading({ ...reading, faction })
-      const logo = await cropFactionLogo(file)
-      setStore((prev) =>
-        recordFactionScan(
-          prev,
-          {
-            at: Date.now(),
-            faction,
-            track: reading.track,
-            standing: reading.standing,
-            rank: reading.rank,
-            nextRank: reading.nextRank,
-            progress: reading.progress,
-            screenshot,
-            logo,
-          },
-          summary,
-        ),
-      )
-      setStatus(summary)
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : 'Reputation scan failed')
+      if (scanned + skipped + failed > 1) {
+        const parts = [`Scanned ${scanned} reputation screenshot${scanned === 1 ? '' : 's'}`]
+        if (skipped) parts.push(`skipped ${skipped}`)
+        if (failed) parts.push(`${failed} unread`)
+        setStatus(parts.join(', '))
+      } else if (scanned === 1) {
+        setStatus(lastSummary)
+      } else if (failed === 1) {
+        setStatus(lastSummary || 'Could not read faction reputation from that screenshot')
+      } else if (skipped === 1) {
+        setStatus(
+          source === 'print'
+            ? 'Print Screen captured, but that shot is not the Reputation & Career page'
+            : 'That image is not the Reputation & Career page',
+        )
+      }
     } finally {
+      processingRef.current = false
       setBusy(false)
-      busyRef.current = false
-      const pending = pendingFileRef.current
-      pendingFileRef.current = null
-      if (pending) void handlePrintScreenFileRef.current(pending)
+      if (queueRef.current.length) void processQueue(source)
     }
   }
 
-  async function handlePrintScreenFile(file: File) {
-    if (busyRef.current) {
-      pendingFileRef.current = file
-      return
-    }
-    if (await imageLooksLikeRepPage(file)) {
-      await scanFactionRep(file, file.name)
-      return
-    }
-    setStatus('Print Screen captured, but that shot is not the Reputation & Career page')
+  function enqueueFiles(files: File[], source: 'upload' | 'print') {
+    if (!files.length) return
+    queueRef.current.push(...files)
+    void processQueue(source)
   }
 
   async function scanLatestScreenshot() {
@@ -114,26 +147,14 @@ export function ReputationApp() {
         setStatus('No Star Citizen screenshot found yet')
         return
       }
-      await handlePrintScreenFile(file)
+      enqueueFiles([file], 'print')
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Could not scan the latest screenshot')
     }
   }
 
-  async function scanDroppedImages(files: File[]) {
-    if (!files.length) return
-    for (const file of files) {
-      if (await imageLooksLikeRepPage(file)) {
-        await scanFactionRep(file, file.name)
-      } else {
-        setStatus('That image is not the Reputation & Career page')
-      }
-    }
-  }
-
   useEffect(() => {
-    handlePrintScreenFileRef.current = handlePrintScreenFile
-    scanDroppedImagesRef.current = scanDroppedImages
+    enqueueFilesRef.current = enqueueFiles
   })
 
   useEffect(() => {
@@ -142,7 +163,7 @@ export function ReputationApp() {
     })
     const stop = watchGameScreenshots((event) => {
       void fetchScreenshotFile(event)
-        .then((file) => handlePrintScreenFileRef.current(file))
+        .then((file) => enqueueFilesRef.current([file], 'print'))
         .catch((err: unknown) => {
           setStatus(err instanceof Error ? err.message : 'Screenshot scan failed')
         })
@@ -159,7 +180,7 @@ export function ReputationApp() {
       )
       if (!files.length) return
       event.preventDefault()
-      void scanDroppedImagesRef.current(files)
+      enqueueFilesRef.current(files, 'upload')
     }
     window.addEventListener('keyup', onPrintScreen)
     window.addEventListener('paste', onPaste)
@@ -177,7 +198,7 @@ export function ReputationApp() {
         <div>
           <p className="brand">SC Faction Reputation</p>
           <p className="tagline">
-            Reputation & Career scans · Print Screen, Scan latest, drop, or paste
+            Reputation & Career scans · Print Screen, Scan latest, drop, paste, or choose several images
           </p>
         </div>
         <button
@@ -205,34 +226,34 @@ export function ReputationApp() {
           onDrop={(event) => {
             event.preventDefault()
             setDragOver(false)
-            void scanDroppedImages(imageFiles([...event.dataTransfer.files]))
+            enqueueFiles(imageFiles([...event.dataTransfer.files]), 'upload')
           }}
         >
           <div className="panel-head">
-            <h2>Scan a screenshot</h2>
+            <h2>Scan screenshots</h2>
             <button
               type="button"
               className="ghost"
-              disabled={busy}
               onClick={() => fileRef.current?.click()}
             >
-              Choose image
+              Choose images
             </button>
           </div>
           <p className="hint tight">
             {watching
-              ? 'Open Reputation & Career, then press Print Screen. Drop or paste a Rep screenshot here too.'
-              : 'Print Screen scanning needs the local app. You can still drop or paste a Rep screenshot.'}
+              ? 'Open Reputation & Career, then press Print Screen. Drop, paste, or choose several Rep screenshots here too.'
+              : 'Print Screen scanning needs the local app. You can still drop, paste, or choose several Rep screenshots.'}
           </p>
           <input
             ref={fileRef}
             type="file"
             accept="image/*"
+            multiple
             hidden
             onChange={(event) => {
               const files = imageFiles([...(event.target.files ?? [])])
               event.target.value = ''
-              void scanDroppedImages(files)
+              enqueueFiles(files, 'upload')
             }}
           />
         </section>

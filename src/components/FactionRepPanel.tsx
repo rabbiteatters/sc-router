@@ -137,8 +137,8 @@ export function FactionRepPanel({
       </div>
       <p className="hint tight">
         {watching
-          ? 'Open Reputation & Career, then press Print Screen. Each faction keeps its own reputation tracks, such as Standing and Hauling.'
-          : 'Print Screen scanning needs the local app. You can still drop or paste a Rep screenshot.'}
+          ? 'Open Reputation & Career, then press Print Screen. Choose several screenshots to scan more than one faction. Each faction keeps its own reputation tracks, such as Standing and Hauling.'
+          : 'Print Screen scanning needs the local app. You can still drop, paste, or choose several Rep screenshots.'}
       </p>
       {(status || store.lastMessage) && (
         <p className="faction-rep-status">{status || store.lastMessage}</p>
