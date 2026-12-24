@@ -30,6 +30,8 @@ export interface FactionRepStore {
   factions: FactionRepRecord[]
   lastScanAt: number
   lastMessage: string
+  /** Faction and guild names kept at the top of the list. */
+  tracked: string[]
 }
 
 export type FactionRepSort = 'name' | 'recent'
@@ -41,6 +43,42 @@ export const EMPTY_REP_STORE: FactionRepStore = {
   factions: [],
   lastScanAt: 0,
   lastMessage: '',
+  tracked: [],
+}
+
+function readTracked(
+  value: unknown,
+  canonicalize: (name: string) => string,
+): string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const tracked: string[] = []
+  for (const item of value) {
+    const faction = normalizeFaction(canonicalize(String(item ?? '')) || String(item ?? ''))
+    const key = factionKey(faction)
+    if (!faction || seen.has(key)) continue
+    seen.add(key)
+    tracked.push(faction)
+  }
+  return tracked
+}
+
+export function isFactionTracked(store: FactionRepStore, faction: string): boolean {
+  const key = factionKey(faction)
+  return (store.tracked ?? []).some((name) => factionKey(name) === key)
+}
+
+/** Star or unstar a faction. Tracked factions stay at the top of the list. */
+export function toggleFactionTrack(store: FactionRepStore, faction: string): FactionRepStore {
+  const name = normalizeFaction(faction)
+  if (!name) return store
+  const current = store.tracked ?? []
+  const tracked = isFactionTracked(store, name)
+    ? current.filter((item) => factionKey(item) !== factionKey(name))
+    : [...current, name]
+  const next = { ...store, tracked }
+  saveFactionReps(next)
+  return next
 }
 
 function clampProgress(value: number): number {
@@ -132,7 +170,7 @@ export function loadFactionReps(
 ): FactionRepStore {
   try {
     const raw = localStorage.getItem(KEY)
-    if (!raw) return { ...EMPTY_REP_STORE, factions: [] }
+    if (!raw) return { ...EMPTY_REP_STORE, factions: [], tracked: [] }
     const parsed = JSON.parse(raw) as Partial<FactionRepStore>
     const loaded = Array.isArray(parsed.factions) ? parsed.factions : []
     const split: FactionRepRecord[] = []
@@ -209,9 +247,10 @@ export function loadFactionReps(
       ),
       lastScanAt: Number(parsed.lastScanAt) || 0,
       lastMessage: typeof parsed.lastMessage === 'string' ? parsed.lastMessage : '',
+      tracked: readTracked(parsed.tracked, canonicalize),
     }
   } catch {
-    return { ...EMPTY_REP_STORE, factions: [] }
+    return { ...EMPTY_REP_STORE, factions: [], tracked: [] }
   }
 }
 
@@ -262,6 +301,7 @@ export function recordFactionScan(
     factions: sortFactionReps([record, ...others], 'name'),
     lastScanAt: nextScan.at,
     lastMessage: message,
+    tracked: store.tracked ?? [],
   }
   saveFactionReps(next)
   return next

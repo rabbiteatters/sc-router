@@ -130,9 +130,30 @@ button.ghost:disabled {
   cursor: not-allowed;
 }
 
+.rep-scan {
+  min-width: min(100%, 28rem);
+  padding: 0.55rem 0.7rem 0.45rem;
+  border: 1px solid rgba(148, 176, 196, 0.16);
+  border-radius: 10px;
+  background: rgba(10, 16, 22, 0.28);
+}
+
+.rep-scan.is-over,
 .rep-drop.is-over {
   border-color: rgba(72, 180, 110, 0.7);
   box-shadow: 0 0 0 1px rgba(72, 180, 110, 0.35);
+}
+
+.rep-scan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.45rem;
+}
+
+.rep-scan .hint.tight,
+.rep-scan .faction-rep-status {
+  margin-bottom: 0;
 }
 
 .faction-rep-status {
@@ -172,7 +193,7 @@ button.ghost:disabled {
 }
 
 .faction-rep-layout.is-collapsed {
-  grid-template-columns: 5.8rem minmax(0, 1fr);
+  grid-template-columns: 6.6rem minmax(0, 1fr);
 }
 
 .faction-rep-layout.is-collapsed .faction-rep-side-head {
@@ -188,8 +209,22 @@ button.ghost:disabled {
   padding-inline: 0.3rem;
 }
 
-.faction-rep-layout.is-collapsed .faction-rep-star {
-  display: none;
+.faction-rep-side-select {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.faction-rep-layout.is-collapsed .faction-rep-side-select {
+  justify-content: center;
 }
 
 .faction-rep-side {
@@ -287,10 +322,27 @@ button.ghost:disabled {
 
 .faction-rep-star {
   margin-left: auto;
-  color: #e2c15a;
-  font-size: 0.95rem;
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(226, 193, 90, 0.42);
+  font-size: 1.05rem;
   line-height: 1;
   flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.faction-rep-star.is-tracked {
+  color: #e2c15a;
+}
+
+.faction-rep-star:hover,
+.faction-rep-star:focus-visible {
+  color: #f0d27a;
+  background: rgba(226, 193, 90, 0.1);
 }
 
 .faction-rep-mark {

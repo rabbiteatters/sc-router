@@ -17,6 +17,7 @@ import {
 import {
   loadFactionReps,
   recordFactionScan,
+  toggleFactionTrack,
   type FactionRepStore,
 } from './lib/repStore'
 
@@ -201,19 +202,8 @@ export function ReputationApp() {
             Reputation & Career scans · Print Screen, Scan latest, drop, paste, or choose several images
           </p>
         </div>
-        <button
-          type="button"
-          className="ghost"
-          disabled={busy}
-          onClick={() => void scanLatestScreenshot()}
-        >
-          {busy ? 'Scanning…' : 'Scan latest'}
-        </button>
-      </header>
-
-      <main className="rep-shell">
-        <section
-          className={`panel rep-drop${dragOver ? ' is-over' : ''}`}
+        <div
+          className={`rep-scan${dragOver ? ' is-over' : ''}`}
           onDragEnter={(event) => {
             event.preventDefault()
             setDragOver(true)
@@ -229,14 +219,22 @@ export function ReputationApp() {
             enqueueFiles(imageFiles([...event.dataTransfer.files]), 'upload')
           }}
         >
-          <div className="panel-head">
-            <h2>Scan screenshots</h2>
+          <div className="rep-scan-actions">
             <button
               type="button"
               className="ghost"
+              disabled={busy}
+              onClick={() => void scanLatestScreenshot()}
+            >
+              {busy ? 'Scanning…' : 'Scan latest'}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy}
               onClick={() => fileRef.current?.click()}
             >
-              Choose images
+              Scan screenshot
             </button>
           </div>
           <p className="hint tight">
@@ -244,6 +242,7 @@ export function ReputationApp() {
               ? 'Open Reputation & Career, then press Print Screen. Drop, paste, or choose several Rep screenshots here too.'
               : 'Print Screen scanning needs the local app. You can still drop, paste, or choose several Rep screenshots.'}
           </p>
+          {status ? <p className="faction-rep-status">{status}</p> : null}
           <input
             ref={fileRef}
             type="file"
@@ -256,15 +255,17 @@ export function ReputationApp() {
               enqueueFiles(files, 'upload')
             }}
           />
-        </section>
+        </div>
+      </header>
 
+      <main className="rep-shell">
         <FactionRepPanel
           store={store}
-          watching={watching}
           busy={busy}
-          status={status}
+          status=""
           onScanLatest={() => void scanLatestScreenshot()}
           showScanButton={false}
+          onToggleTrack={(faction) => setStore((prev) => toggleFactionTrack(prev, faction))}
         />
       </main>
     </div>

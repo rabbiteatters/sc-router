@@ -14,6 +14,7 @@ import {
   factionStanding,
   formatRepNext,
   formatRepRank,
+  isFactionTracked,
   previousScan,
   repProgressColor,
   sortFactionReps,
@@ -24,11 +25,11 @@ import {
 
 interface Props {
   store: FactionRepStore
-  watching: boolean
   busy: boolean
   status: string
   onScanLatest: () => void
   showScanButton?: boolean
+  onToggleTrack: (faction: string) => void
 }
 
 interface FactionGroup {
@@ -168,7 +169,40 @@ function RankLadder({ row }: { row: FactionRepRecord }) {
   )
 }
 
-function FactionDetail({ group }: { group: FactionGroup }) {
+function TrackStar({
+  faction,
+  tracked,
+  onToggle,
+}: {
+  faction: string
+  tracked: boolean
+  onToggle: (faction: string) => void
+}) {
+  return (
+    <button
+      type="button"
+      className={`faction-rep-star${tracked ? ' is-tracked' : ''}`}
+      aria-pressed={tracked}
+      aria-label={tracked ? `Stop tracking ${faction}` : `Track ${faction}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onToggle(faction)
+      }}
+    >
+      {tracked ? '★' : '☆'}
+    </button>
+  )
+}
+
+function FactionDetail({
+  group,
+  tracked,
+  onToggleTrack,
+}: {
+  group: FactionGroup
+  tracked: boolean
+  onToggleTrack: (faction: string) => void
+}) {
   const dossier = useDossier(group.faction)
   const description = dossier?.description || fallbackFactionDescription(group.faction)
   const facts = [
@@ -188,9 +222,7 @@ function FactionDetail({ group }: { group: FactionGroup }) {
           {group.standing ? <p className="faction-rep-standing">{group.standing}</p> : null}
           <FactionTags faction={group.faction} />
         </div>
-        <span className="faction-rep-star" aria-hidden>
-          ★
-        </span>
+        <TrackStar faction={group.faction} tracked={tracked} onToggle={onToggleTrack} />
       </header>
       <p className="faction-rep-desc">{description}</p>
       {facts.length ? (
@@ -248,11 +280,11 @@ function FactionDetail({ group }: { group: FactionGroup }) {
 
 export function FactionRepPanel({
   store,
-  watching,
   busy,
   status,
   onScanLatest,
   showScanButton = true,
+  onToggleTrack,
 }: Props) {
   const [sort, setSort] = useState<FactionRepSort>('name')
   const [sideOpen, setSideOpen] = useState(true)
@@ -266,12 +298,15 @@ export function FactionRepPanel({
       if (current && current.faction === row.faction) current.tracks.push(row)
       else next.push({ faction: row.faction, tracks: [row], standing: '', logo: '' })
     }
-    return next.map((group) => ({
+    const grouped = next.map((group) => ({
       ...group,
       standing: factionStanding(group.tracks),
       logo: factionLogo(group.tracks),
     }))
-  }, [factions])
+    const tracked = grouped.filter((group) => isFactionTracked(store, group.faction))
+    const rest = grouped.filter((group) => !isFactionTracked(store, group.faction))
+    return [...tracked, ...rest]
+  }, [factions, store])
 
   if (store.lastScanAt !== seenScanAt) {
     setSeenScanAt(store.lastScanAt)
@@ -284,6 +319,11 @@ export function FactionRepPanel({
     ? undefined
     : groups.find((group) => group.faction === selected) ?? groups[0]
   const shown = viewAll ? groups : active ? [active] : []
+
+  function toggleTrack(faction: string) {
+    if (!selected && active) setSelected(active.faction)
+    onToggleTrack(faction)
+  }
 
   return (
     <section className="panel faction-rep-panel" aria-live="polite">
@@ -313,9 +353,7 @@ export function FactionRepPanel({
         </div>
       </div>
       <p className="hint tight">
-        {watching
-          ? 'Open Reputation & Career, then press Print Screen. Choose several screenshots to scan more than one faction. Each faction keeps its own reputation tracks, such as Standing and Hauling.'
-          : 'Print Screen scanning needs the local app. You can still drop, paste, or choose several Rep screenshots.'}
+        Star a faction to keep it at the top. Each faction keeps its own reputation tracks, such as Standing and Hauling.
       </p>
       {(status || store.lastMessage) && (
         <p className="faction-rep-status">{status || store.lastMessage}</p>
@@ -352,37 +390,31 @@ export function FactionRepPanel({
                       <span>Open every faction</span>
                     </span>
                   ) : null}
-                  {viewAll ? (
-                    <span className="faction-rep-star" aria-hidden>
-                      ★
-                    </span>
-                  ) : null}
                 </button>
               </li>
               {groups.map((group) => {
                 const chosen = group.faction === active?.faction
+                const tracked = isFactionTracked(store, group.faction)
                 return (
                   <li key={group.faction}>
-                    <button
-                      type="button"
-                      className={`faction-rep-side-item${chosen ? ' is-selected' : ''}`}
-                      aria-pressed={chosen}
-                      onClick={() => setSelected(group.faction)}
-                    >
-                      <FactionMark key={group.faction} faction={group.faction} logo={group.logo} />
-                      {sideOpen ? (
-                        <span className="faction-rep-side-copy">
-                          <strong>{group.faction}</strong>
-                          <span className="faction-rep-card-rank">{cardRank(group)}</span>
-                          {group.standing ? <span>{group.standing}</span> : null}
-                        </span>
-                      ) : null}
-                      {chosen ? (
-                        <span className="faction-rep-star" aria-hidden>
-                          ★
-                        </span>
-                      ) : null}
-                    </button>
+                    <div className={`faction-rep-side-item${chosen ? ' is-selected' : ''}${tracked ? ' is-tracked' : ''}`}>
+                      <button
+                        type="button"
+                        className="faction-rep-side-select"
+                        aria-pressed={chosen}
+                        onClick={() => setSelected(group.faction)}
+                      >
+                        <FactionMark key={group.faction} faction={group.faction} logo={group.logo} />
+                        {sideOpen ? (
+                          <span className="faction-rep-side-copy">
+                            <strong>{group.faction}</strong>
+                            <span className="faction-rep-card-rank">{cardRank(group)}</span>
+                            {group.standing ? <span>{group.standing}</span> : null}
+                          </span>
+                        ) : null}
+                      </button>
+                      <TrackStar faction={group.faction} tracked={tracked} onToggle={toggleTrack} />
+                    </div>
                   </li>
                 )
               })}
@@ -390,7 +422,12 @@ export function FactionRepPanel({
           </aside>
           <div className="faction-rep-detail">
             {shown.map((group) => (
-              <FactionDetail key={group.faction} group={group} />
+              <FactionDetail
+                key={group.faction}
+                group={group}
+                tracked={isFactionTracked(store, group.faction)}
+                onToggleTrack={toggleTrack}
+              />
             ))}
           </div>
         </div>
