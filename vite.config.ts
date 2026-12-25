@@ -4,7 +4,6 @@ import {
   readdirSync,
   readFileSync,
   statSync,
-  watch,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -50,12 +49,6 @@ function versionJsonPlugin(): Plugin {
   }
 }
 
-interface ShotInfo {
-  name: string
-  mtime: number
-  url: string
-}
-
 function screenshotDir(): string {
   return join(homedir(), 'Pictures', 'Star Citizen')
 }
@@ -64,113 +57,58 @@ function isShotName(name: string): boolean {
   return /^ScreenShot-.*\.(jpe?g|png)$/i.test(name)
 }
 
-function latestShot(dir: string, base: string): ShotInfo | null {
-  if (!existsSync(dir)) return null
-  let best: { name: string; mtime: number } | null = null
+/** Capture times by file name. Reading ~2,000 of them on every check is slow. */
+const shotTimes = new Map<string, number>()
+
+function listShots(dir: string): Array<{ name: string; mtime: number }> {
+  if (!existsSync(dir)) return []
+  const shots: Array<{ name: string; mtime: number }> = []
   for (const name of readdirSync(dir)) {
     if (!isShotName(name)) continue
-    const mtime = statSync(join(dir, name)).mtimeMs
-    if (!best || mtime > best.mtime) best = { name, mtime }
-  }
-  if (!best) return null
-  return {
-    name: best.name,
-    mtime: best.mtime,
-    url: `${base}__shots/file?name=${encodeURIComponent(best.name)}`,
-  }
-}
-
-function waitForStableFile(path: string): Promise<void> {
-  return new Promise((resolveWait) => {
-    let last = -1
-    let same = 0
-    const tick = () => {
-      try {
-        const size = statSync(path).size
-        if (size > 0 && size === last) same += 1
-        else same = 0
-        last = size
-        if (same >= 2) {
-          resolveWait()
-          return
-        }
-      } catch {
-        /* file still being written */
-      }
-      setTimeout(tick, 180)
+    let mtime = shotTimes.get(name)
+    if (mtime === undefined || Date.now() - mtime < 10_000) {
+      const stats = statSync(join(dir, name), { throwIfNoEntry: false })
+      if (!stats) continue
+      mtime = stats.mtimeMs
+      shotTimes.set(name, mtime)
     }
-    tick()
-  })
+    shots.push({ name, mtime })
+  }
+  return shots.sort((a, b) => b.mtime - a.mtime)
 }
 
-/** Watch Star Citizen Print Screen files so the app can OCR them locally. */
-function screenshotWatchPlugin(): Plugin {
+/** Let the page read Star Citizen Print Screen files, so it can OCR them locally. */
+function screenshotPlugin(): Plugin {
   const dir = screenshotDir()
-  const clients = new Set<ServerResponse>()
-  let watcher: ReturnType<typeof watch> | null = null
-
-  const send = (payload: ShotInfo) => {
-    const line = `data: ${JSON.stringify(payload)}\n\n`
-    for (const client of clients) client.write(line)
-  }
-
-  const handleFile = async (name: string, base: string) => {
-    if (!isShotName(name)) return
-    const path = join(dir, name)
-    await waitForStableFile(path)
-    if (!existsSync(path)) return
-    send({
-      name,
-      mtime: statSync(path).mtimeMs,
-      url: `${base}__shots/file?name=${encodeURIComponent(name)}`,
-    })
-  }
-
-  const attach = (base: string) => {
-    if (watcher || !existsSync(dir)) return
-    watcher = watch(dir, (_event, filename) => {
-      const name = typeof filename === 'string' ? filename : ''
-      if (!name || !isShotName(name)) return
-      void handleFile(name, base)
-    })
-  }
 
   const middleware = (base: string) => {
     return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-      const raw = req.url ?? ''
-      const pathOnly = raw.split('?')[0] ?? ''
+      const url = new URL(req.url ?? '/', 'http://local')
       const prefix = `${base}__shots`
-      if (!pathOnly.startsWith(prefix) && !pathOnly.startsWith('/__shots')) {
-        next()
-        return
-      }
-      attach(base)
-      const route = pathOnly.replace(prefix, '').replace('/__shots', '') || '/'
-      if (route === '/status') {
+      if (url.pathname === `${prefix}/list`) {
+        const minutes = Number(url.searchParams.get('minutes')) || 0
+        const max = Number(url.searchParams.get('max')) || 1
+        const since = minutes > 0 ? Date.now() - minutes * 60_000 : 0
+        const shots = listShots(dir)
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-store')
         res.end(
           JSON.stringify({
-            watching: existsSync(dir),
-            dir,
-            latest: latestShot(dir, base),
+            dir: existsSync(dir) ? dir : '',
+            newestAt: shots[0]?.mtime ?? 0,
+            shots: shots
+              .filter((shot) => shot.mtime >= since)
+              .slice(0, max)
+              .map((shot) => ({
+                ...shot,
+                url: `${prefix}/file?name=${encodeURIComponent(shot.name)}`,
+              })),
           }),
         )
         return
       }
-      if (route === '/events') {
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-store',
-          Connection: 'keep-alive',
-        })
-        res.write('\n')
-        clients.add(res)
-        req.on('close', () => clients.delete(res))
-        return
-      }
-      if (route === '/file') {
-        const name = new URL(raw, 'http://local').searchParams.get('name') ?? ''
+      if (url.pathname === `${prefix}/file`) {
+        const name = url.searchParams.get('name') ?? ''
         if (!isShotName(name) || name.includes('..') || name.includes('/') || name.includes('\\')) {
           res.statusCode = 400
           res.end('Bad screenshot name')
@@ -193,20 +131,12 @@ function screenshotWatchPlugin(): Plugin {
   }
 
   return {
-    name: 'sc-screenshot-watch',
+    name: 'sc-screenshots',
     configureServer(server) {
-      const base = server.config.base || '/'
-      attach(base)
-      server.middlewares.use(middleware(base))
+      server.middlewares.use(middleware(server.config.base || '/'))
     },
     configurePreviewServer(server) {
-      const base = server.config.base || '/'
-      attach(base)
-      server.middlewares.use(middleware(base))
-    },
-    closeBundle() {
-      watcher?.close()
-      watcher = null
+      server.middlewares.use(middleware(server.config.base || '/'))
     },
   }
 }
@@ -333,7 +263,7 @@ export default defineConfig({
   plugins: [
     react(),
     versionJsonPlugin(),
-    screenshotWatchPlugin(),
+    screenshotPlugin(),
     reputationIconPlugin(),
     reputationDescPlugin(),
     reputationPagePlugin(),

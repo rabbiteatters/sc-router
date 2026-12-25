@@ -3,8 +3,14 @@
  * faction, and measure rank-bar fill for progression.
  */
 import { createWorker, PSM } from 'tesseract.js'
-import { COURIER_RANKS, parseCourierRank } from './haulTypes'
+import { parseCourierRank } from './haulTypes'
 import { getLanguagePack, packOcrLanguages } from './languagePack'
+import {
+  ALL_RANK_NAMES,
+  CONTRACTOR_RANK_NAMES,
+  HAULING_RANK_NAMES,
+  repLadder,
+} from './repRanks'
 import { listScmdbGivers } from './scmdbDemo'
 import type { OcrProgress } from './ocr'
 
@@ -118,58 +124,9 @@ export const REP_TRACKS = [
   'Standing',
   'Hauling',
   'Security',
+  'Technician',
   'Courier',
 ] as const
-
-const HAULING_RANKS_LOW = [
-  'Trainee',
-  'Rookie',
-  'Junior',
-  'Member',
-  'Experienced',
-  'Senior',
-  'Master',
-]
-
-const SECURITY_RANKS_LOW = [
-  'Applicant',
-  'Security Trainee',
-  'Jr. Security Contractor',
-  'Security Contractor',
-  'Sr. Security Contractor',
-  'Lead Security Contractor',
-  'Elite Security Contractor',
-]
-
-const GUILD_RANKS_LOW = [
-  'Applicant',
-  'Probationary Guild Member',
-  'Junior Guild Member',
-  'Guild Member',
-  'Senior Guild Member',
-  'Veteran Guild Member',
-  'Guild Steward',
-]
-
-const TRACKER_RANKS_LOW = [
-  'Applicant',
-  'Tracker Trainee',
-  'Associate Tracker',
-  'Tracker',
-  'Advanced Tracker',
-  'Senior Tracker',
-  'Master Tracker',
-]
-
-const BOUNTY_RANKS_LOW = [...GUILD_RANKS_LOW, ...TRACKER_RANKS_LOW.slice(1)]
-
-const EXTRA_RANKS = [
-  ...HAULING_RANKS_LOW,
-  ...SECURITY_RANKS_LOW,
-  ...BOUNTY_RANKS_LOW,
-]
-
-const COURIER_RANKS_LOW = [...COURIER_RANKS].reverse()
 
 function isRankGreen(r: number, g: number, b: number): boolean {
   return g > 125 && g > r + 28 && g > b + 8 && g - Math.min(r, b) > 24
@@ -507,170 +464,117 @@ export function inferRepTrack(rank: string, ranks: string[] = [], text = ''): st
   if (labeled) return labeled
   const names = [rank, ...ranks].map((name) => name.toLowerCase())
   if (names.some((name) => name.includes('security'))) return 'Security'
+  if (names.some((name) => name.includes('technician'))) return 'Technician'
   if (names.some((name) => name.includes('guild') || name.includes('tracker') || name.includes('steward'))) {
     return 'Bounty Hunting'
   }
-  if (names.some((name) => HAULING_RANKS_LOW.some((rankName) => name === rankName.toLowerCase()))) {
+  if (names.some((name) => HAULING_RANK_NAMES.some((rankName) => name === rankName.toLowerCase()))) {
     return 'Hauling'
   }
-  if (names.some((name) => COURIER_RANKS_LOW.some((rankName) => name === rankName.toLowerCase()))) {
+  if (names.some((name) => CONTRACTOR_RANK_NAMES.some((rankName) => name === rankName.toLowerCase()))) {
     return 'Standing'
   }
   return ''
-}
-
-export function ranksForTrack(track: string, hint: string | string[] = ''): string[] {
-  if (track === 'Hauling') return HAULING_RANKS_LOW
-  if (track === 'Security') return SECURITY_RANKS_LOW
-  if (track === 'Bounty Hunting') {
-    const hay = (Array.isArray(hint) ? hint.join(' ') : hint).toLowerCase()
-    if (hay.includes('tracker')) return TRACKER_RANKS_LOW
-    return GUILD_RANKS_LOW
-  }
-  return COURIER_RANKS_LOW
 }
 
 function luminance(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/** Top edge of the selected faction card, marked by its bright border. */
+/**
+ * Top edge of the selected faction card, marked by its bright border. The page is
+ * drawn at an angle, so the edge drifts a few pixels in height across the card. A
+ * long faction name is bright too, but it never spans the whole card.
+ */
 function selectedFactionTop(image: ImageData): number {
   const { width, height, data } = image
   const x0 = Math.floor(width * 0.078)
   const x1 = Math.floor(width * 0.292)
   const y0 = Math.floor(height * 0.09)
   const y1 = Math.floor(height * 0.86)
+  const drift = Math.max(4, Math.round(height * 0.007))
+  const lastBright = new Map<number, number>()
+  const samples = Math.ceil((x1 - x0) / 2)
   for (let y = y0; y < y1; y++) {
-    let bright = 0
-    let samples = 0
+    let covered = 0
     for (let x = x0; x < x1; x += 2) {
       const i = (y * width + x) * 4
-      samples++
-      if (luminance(data[i], data[i + 1], data[i + 2]) > 210) bright++
+      if (luminance(data[i], data[i + 1], data[i + 2]) > 185) lastBright.set(x, y)
+      if (y - (lastBright.get(x) ?? -Infinity) < drift) covered++
     }
-    if (samples && bright > samples * 0.45) return y
+    if (covered > samples * 0.85) return y
   }
   return -1
 }
 
-function logoLooksUseful(image: ImageData): boolean {
-  const { data } = image
-  let marked = 0
-  const pixels = data.length / 4
-  for (let i = 0; i < data.length; i += 4) {
-    const r = data[i]
-    const g = data[i + 1]
-    const b = data[i + 2]
-    const chroma = Math.max(r, g, b) - Math.min(r, g, b)
-    if (chroma > 28 || luminance(r, g, b) > 96) marked++
-  }
-  return marked > pixels * 0.08
-}
-
-function factionCardBottom(image: ImageData, top: number): number {
+/** Left border of the selected card. It leans a few pixels, like the top border. */
+function cardLeftEdge(image: ImageData, top: number): number {
   const { width, height, data } = image
-  const x0 = Math.floor(width * 0.078)
-  const x1 = Math.floor(width * 0.292)
-  const limit = Math.min(height - 1, top + Math.round(height * 0.09))
-  for (let y = top + Math.round(height * 0.03); y < limit; y++) {
-    let bright = 0
-    let samples = 0
-    for (let x = x0; x < x1; x += 2) {
-      const i = (y * width + x) * 4
-      samples++
-      if (luminance(data[i], data[i + 1], data[i + 2]) > 180) bright++
-    }
-    if (samples && bright > samples * 0.35) return y
-  }
-  return Math.min(height - 1, top + Math.round(height * 0.07))
-}
-
-function isLogoPixel(r: number, g: number, b: number): boolean {
-  const yv = luminance(r, g, b)
-  const chroma = Math.max(r, g, b) - Math.min(r, g, b)
-  if (yv > 190 && chroma < 28) return false
-  return chroma >= 26 || yv >= 108
-}
-
-function cardLeftEdge(image: ImageData, top: number, bottom: number): number {
-  const { width, data } = image
   const x0 = Math.floor(width * 0.05)
-  const x1 = Math.floor(width * 0.12)
-  const y0 = top + 4
-  const y1 = Math.max(y0 + 1, bottom - 4)
+  const x1 = Math.floor(width * 0.1)
+  const y0 = top + Math.round(height * 0.015)
+  const y1 = top + Math.round(height * 0.08)
+  const drift = Math.max(4, Math.round(width * 0.004))
+  const lastBright = new Map<number, number>()
+  const samples = Math.ceil((y1 - y0) / 2)
   for (let x = x0; x < x1; x++) {
-    let bright = 0
-    let samples = 0
+    let covered = 0
     for (let y = y0; y < y1; y += 2) {
       const i = (y * width + x) * 4
-      const r = data[i]
-      const g = data[i + 1]
-      const b = data[i + 2]
-      const chroma = Math.max(r, g, b) - Math.min(r, g, b)
-      samples++
-      if (luminance(r, g, b) > 150 && chroma < 36) bright++
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]]
+      // The panel around the list has a blue border; the selected card's is white.
+      const white = Math.max(r, g, b) - Math.min(r, g, b) < 36
+      if (white && luminance(r, g, b) > 150) lastBright.set(y, x)
+      if (x - (lastBright.get(y) ?? -Infinity) < drift) covered++
     }
-    if (samples && bright > samples * 0.45) return x
+    if (covered > samples * 0.8) return x
   }
-  return Math.floor(width * 0.075)
+  return Math.round(width * 0.066)
 }
 
-function logoBox(image: ImageData, top: number, bottom: number): { x: number; y: number; size: number } | null {
-  const { width, data } = image
-  const x0 = Math.min(width - 2, cardLeftEdge(image, top, bottom) + Math.max(14, Math.round(width * 0.009)))
-  const x1 = Math.min(width - 1, Math.floor(width * 0.132))
-  const y0 = top + 3
-  const y1 = Math.min(bottom - 2, top + Math.round(image.height * 0.075))
-  const columns: number[] = []
-  for (let x = x0; x < x1; x++) {
-    let hits = 0
-    for (let y = y0; y < y1; y++) {
-      const i = (y * width + x) * 4
-      if (isLogoPixel(data[i], data[i + 1], data[i + 2])) hits++
-    }
-    columns.push(hits)
-  }
+/**
+ * Emblem on the selected card: the first group of sharp-edged columns after the
+ * border, before the gap to the name. The game shows a blurred scene behind the
+ * card, and blur has no sharp edges. Null when the faction has no emblem.
+ */
+function emblemBox(image: ImageData, top: number): { x: number; y: number; size: number } | null {
+  const { width, height, data } = image
+  const left = cardLeftEdge(image, top)
+  const x0 = left + Math.round(width * 0.006)
+  const x1 = left + Math.round(width * 0.08)
+  const y0 = top + Math.round(height * 0.012)
+  const y1 = top + Math.round(height * 0.088)
+  const gapLimit = Math.round(width * 0.0055)
   let start = -1
   let end = -1
-  let gap = 0
-  for (let i = 0; i < columns.length; i++) {
-    if (columns[i] >= (start < 0 ? 8 : 3)) {
-      if (start < 0) start = i
-      end = i
-      gap = 0
-      continue
-    }
-    if (start < 0) continue
-    gap++
-    if (gap < 8) continue
-    if (end - start >= 18) break
-    start = -1
-    end = -1
-    gap = 0
-  }
-  if (start < 0 || end - start < 18) return null
-  const minX = x0 + start
-  const maxX = x0 + end
-  let minY = y1
-  let maxY = y0
-  let hits = 0
-  for (let y = y0; y < y1; y++) {
-    for (let x = minX; x <= maxX; x++) {
+  for (let x = x0; x < x1; x++) {
+    let edges = 0
+    for (let y = y0; y < y1; y++) {
       const i = (y * width + x) * 4
-      if (!isLogoPixel(data[i], data[i + 1], data[i + 2])) continue
-      hits++
-      if (y < minY) minY = y
-      if (y > maxY) maxY = y
+      const change =
+        Math.abs(data[i] - data[i - 8]) +
+        Math.abs(data[i + 1] - data[i - 7]) +
+        Math.abs(data[i + 2] - data[i - 6])
+      if (change > 60) edges++
+    }
+    if (edges >= 3) {
+      if (start < 0) start = x
+      end = x
+    } else if (start >= 0 && x - end > gapLimit) {
+      if (end - start > width * 0.012) break
+      start = -1
     }
   }
-  if (hits < 40 || maxY <= minY) return null
-  const pad = Math.max(4, Math.round(width * 0.004))
-  const size = Math.max(maxX - minX + 1, maxY - minY + 1) + pad * 2
-  const x = Math.max(0, Math.round((minX + maxX) / 2 - size / 2))
-  const y = Math.max(0, Math.round((minY + maxY) / 2 - size / 2))
-  if (x + size > width || y + size > image.height) return null
-  return { x, y, size }
+  const span = end - start
+  // Without an emblem, the first group is the faction name, further right.
+  if (start < 0 || start > left + width * 0.047) return null
+  if (span < width * 0.012 || span > width * 0.055) return null
+  const size = Math.max(Math.round(width * 0.038), span + Math.round(width * 0.004))
+  return {
+    x: Math.round((start + end) / 2 - size / 2),
+    y: top + Math.round(height * 0.0505 - size / 2),
+    size,
+  }
 }
 
 /** Crop the selected faction emblem from a Reputation & Career screenshot. */
@@ -681,15 +585,9 @@ export async function cropFactionLogo(file: File | Blob): Promise<string> {
     const ctx = drawSource(bitmap, canvas)
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
     const top = selectedFactionTop(pixels)
-    if (top < 0) return ''
-    const bottom = Math.min(
-      factionCardBottom(pixels, top),
-      top + Math.round(canvas.height * 0.08),
-    )
-    const box = logoBox(pixels, top, Math.max(bottom, top + Math.round(canvas.height * 0.055)))
-    const size = box?.size ?? Math.max(24, Math.round(canvas.width * 0.0334))
-    const sx = box?.x ?? Math.round(canvas.width * 0.0854)
-    const sy = box?.y ?? top + Math.round(canvas.height * 0.0093)
+    const box = top < 0 ? null : emblemBox(pixels, top)
+    if (!box) return ''
+    const { x: sx, y: sy, size } = box
     if (sx + size > canvas.width || sy + size > canvas.height) return ''
     const out = document.createElement('canvas')
     const outSize = Math.max(192, size)
@@ -700,8 +598,7 @@ export async function cropFactionLogo(file: File | Blob): Promise<string> {
     outCtx.imageSmoothingEnabled = true
     outCtx.imageSmoothingQuality = 'high'
     outCtx.drawImage(bitmap, sx, sy, size, size, 0, 0, outSize, outSize)
-    if (!logoLooksUseful(outCtx.getImageData(0, 0, outSize, outSize))) return ''
-    return out.toDataURL('image/png')
+    return out.toDataURL('image/webp', 0.85)
   } finally {
     bitmap.close()
   }
@@ -709,34 +606,7 @@ export async function cropFactionLogo(file: File | Blob): Promise<string> {
 
 function parseRanks(text: string): string[] {
   const hay = text.replace(/\n/g, ' ').toLowerCase()
-  const names = [
-    'Elite Security Contractor',
-    'Lead Security Contractor',
-    'Sr. Security Contractor',
-    'Jr. Security Contractor',
-    'Security Contractor',
-    'Security Trainee',
-    'Probationary Guild Member',
-    'Veteran Guild Member',
-    'Senior Guild Member',
-    'Junior Guild Member',
-    'Guild Steward',
-    'Guild Member',
-    'Associate Tracker',
-    'Advanced Tracker',
-    'Senior Tracker',
-    'Master Tracker',
-    'Tracker Trainee',
-    'Elite Contractor',
-    'Head Contractor',
-    'Veteran Contractor',
-    'Sr. Contractor',
-    'Jr. Contractor',
-    'Contractor',
-    'Applicant',
-    'Tracker',
-    ...EXTRA_RANKS,
-  ].sort((a, b) => b.length - a.length)
+  const names = [...ALL_RANK_NAMES].sort((a, b) => b.length - a.length)
   const taken: Array<[number, number]> = []
   const hits: Array<{ name: string; index: number }> = []
   for (const name of names) {
@@ -854,7 +724,8 @@ export async function readFactionRepImage(
       parseRepTrack(headerText) ||
       inferRepTrack('', ranks, '')
     const resolvedTrack = track || inferRepTrack('', ranks, text)
-    const ladder = ranksForTrack(resolvedTrack, ranks)
+    const faction = parseFactionName(factionText) || parseFactionName(headerText)
+    const ladder = repLadder(resolvedTrack, faction, ranks).map((item) => item.name)
     const rank =
       (rankIndex >= 0 ? ladder[rankIndex] : undefined) ||
       (ranks.length === bars.length && rankIndex >= 0 ? ranks[rankIndex] : undefined) ||
@@ -862,7 +733,6 @@ export async function readFactionRepImage(
       parseCourierRank(rankText) ||
       ''
     const nextRank = rankIndex >= 0 ? (ladder[rankIndex + 1] ?? '') : ''
-    const faction = parseFactionName(factionText) || parseFactionName(headerText)
     const standing =
       parseStanding(standingText) || parseStanding(headerText) || parseStanding(factionText)
     const isRepPage =

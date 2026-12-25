@@ -1,6 +1,9 @@
-import { inferRepTrack, ranksForTrack, REP_TRACKS } from './repOcr'
+import { captureTime } from './gameScreenshots'
+import { inferRepTrack, REP_TRACKS } from './repOcr'
+import { CONTRACTOR_RANK_NAMES, rankIndexOf, repLadder } from './repRanks'
 
 export interface FactionRepScan {
+  /** When the screenshot was taken. */
   at: number
   faction: string
   track: string
@@ -21,7 +24,9 @@ export interface FactionRepRecord {
   rank: string
   nextRank?: string
   progress: number
+  /** Capture time of the newest screenshot, even when it showed no change. */
   updatedAt: number
+  /** Scans that changed something, oldest first. */
   history: FactionRepScan[]
   logo?: string
 }
@@ -29,6 +34,7 @@ export interface FactionRepRecord {
 export interface FactionRepStore {
   factions: FactionRepRecord[]
   lastScanAt: number
+  lastFaction: string
   lastMessage: string
   /** Faction and guild names kept at the top of the list. */
   tracked: string[]
@@ -37,11 +43,14 @@ export interface FactionRepStore {
 export type FactionRepSort = 'name' | 'recent'
 
 const KEY = 'sc-packages-faction-reps-v1'
-const HISTORY_LIMIT = 12
+export const HISTORY_LIMIT = 30
+/** One pixel of the bar is about 0.6%, so smaller moves are reading noise. */
+const PROGRESS_NOISE = 0.01
 
 export const EMPTY_REP_STORE: FactionRepStore = {
   factions: [],
   lastScanAt: 0,
+  lastFaction: '',
   lastMessage: '',
   tracked: [],
 }
@@ -138,26 +147,52 @@ export function sortFactionReps(
   })
 }
 
+function sameReading(a: FactionRepScan, b: FactionRepScan): boolean {
+  return (
+    a.rank === b.rank &&
+    a.standing === b.standing &&
+    Math.abs(a.progress - b.progress) < PROGRESS_NOISE
+  )
+}
+
+/** Time order, without scans that repeat the reading before them. */
+function tidyHistory(scans: FactionRepScan[]): FactionRepScan[] {
+  const kept: FactionRepScan[] = []
+  for (const scan of [...scans].sort((a, b) => a.at - b.at)) {
+    const before = kept.at(-1)
+    if (!before || !sameReading(before, scan)) kept.push(scan)
+  }
+  return kept.slice(-HISTORY_LIMIT)
+}
+
+/** Older scans named every ladder's ranks after the contractor ladder. */
+function repairRank(faction: string, track: string, rank: string): string {
+  const ladder = repLadder(track, faction, rank)
+  if (!rank || rankIndexOf(ladder, rank) >= 0) return rank
+  return ladder[CONTRACTOR_RANK_NAMES.indexOf(rank)]?.name ?? rank
+}
+
 function readScan(
   scan: Partial<FactionRepScan>,
   faction: string,
   fallbackTrack: string,
 ): FactionRepScan | null {
-  const at = Number(scan.at) || 0
-  if (at <= 0) return null
-  const rank = String(scan.rank ?? '')
+  const savedAt = Number(scan.at) || 0
+  if (savedAt <= 0) return null
+  const at = captureTime(String(scan.screenshot ?? ''), savedAt)
+  const track = normalizeTrack(String(scan.track ?? fallbackTrack), String(scan.rank ?? ''))
+  const rank = repairRank(faction, track, String(scan.rank ?? ''))
   const next: FactionRepScan = {
     at,
     faction,
-    track: normalizeTrack(String(scan.track ?? fallbackTrack), rank),
+    track,
     standing: String(scan.standing ?? ''),
     rank,
     progress: clampProgress(Number(scan.progress)),
   }
-  const nextRank = String(scan.nextRank ?? '').trim() || nextRepRank(next.track, rank)
+  const nextRank = nextRepRank(next)
   if (nextRank) next.nextRank = nextRank
   if (typeof scan.screenshot === 'string') next.screenshot = scan.screenshot
-  if (typeof scan.logo === 'string' && scan.logo.startsWith('data:image/')) next.logo = scan.logo
   return next
 }
 
@@ -181,8 +216,18 @@ export function loadFactionReps(
         ? row.history
             .map((scan) => readScan(scan, faction, String(row.track ?? '')))
             .filter((scan): scan is FactionRepScan => scan !== null)
-            .slice(-HISTORY_LIMIT)
         : []
+      const savedLogo =
+        readLogo(row.logo) ||
+        (Array.isArray(row.history) ? row.history : [])
+          .map((scan) => readLogo(scan?.logo))
+          .findLast(Boolean) ||
+        ''
+      // Rows saved before capture times were used carry the time they were scanned.
+      const savedLast = Array.isArray(row.history)
+        ? Math.max(0, ...row.history.map((scan) => Number(scan?.at) || 0))
+        : 0
+      const checkedAt = Number(row.updatedAt) > savedLast ? Number(row.updatedAt) : 0
       const groups = new Map<string, FactionRepScan[]>()
       if (history.length) {
         for (const scan of history) {
@@ -194,24 +239,23 @@ export function loadFactionReps(
         groups.set(recordKey(faction, track), [])
       }
       for (const scans of groups.values()) {
-        const ordered = [...scans].sort((a, b) => a.at - b.at).slice(-HISTORY_LIMIT)
-        const latest = ordered.at(-1)
+        const newest = [...scans].sort((a, b) => a.at - b.at).at(-1)
+        const track =
+          newest?.track || normalizeTrack(String(row.track ?? ''), String(row.rank ?? ''))
+        const rank = newest?.rank || repairRank(faction, track, String(row.rank ?? ''))
         split.push({
           faction,
-          track: latest?.track || normalizeTrack(String(row.track ?? ''), String(row.rank ?? '')),
-          standing: latest?.standing || String(row.standing ?? ''),
-          rank: latest?.rank || String(row.rank ?? ''),
-          nextRank:
-            latest?.nextRank ||
-            String(row.nextRank ?? '') ||
-            nextRepRank(
-              latest?.track || normalizeTrack(String(row.track ?? ''), String(row.rank ?? '')),
-              latest?.rank || String(row.rank ?? ''),
-            ),
-          progress: latest ? latest.progress : clampProgress(Number(row.progress)),
-          updatedAt: latest?.at || Number(row.updatedAt) || 0,
-          history: ordered,
-          logo: readLogo(row.logo) || latest?.logo || '',
+          track,
+          standing: newest?.standing || String(row.standing ?? ''),
+          rank,
+          nextRank: nextRepRank({ faction, track, rank }),
+          // The saved row can be newer than its last recorded change.
+          progress: clampProgress(
+            Number(groups.size === 1 || !newest ? row.progress : newest.progress),
+          ),
+          updatedAt: Math.max(newest?.at ?? 0, checkedAt),
+          history: tidyHistory(scans),
+          logo: savedLogo,
         })
       }
     }
@@ -228,9 +272,7 @@ export function loadFactionReps(
       merged.set(key, {
         ...newer,
         logo: newer.logo || older.logo,
-        history: [...older.history, ...newer.history]
-          .sort((a, b) => a.at - b.at)
-          .slice(-HISTORY_LIMIT),
+        history: tidyHistory([...older.history, ...newer.history]),
       })
     }
     const factions = [...merged.values()]
@@ -244,6 +286,7 @@ export function loadFactionReps(
         'name',
       ),
       lastScanAt: Number(parsed.lastScanAt) || 0,
+      lastFaction: normalizeFaction(canonicalize(String(parsed.lastFaction ?? ''))),
       lastMessage: typeof parsed.lastMessage === 'string' ? parsed.lastMessage : '',
       tracked: readTracked(parsed.tracked, canonicalize),
     }
@@ -253,9 +296,20 @@ export function loadFactionReps(
 }
 
 export function saveFactionReps(store: FactionRepStore): void {
-  localStorage.setItem(KEY, JSON.stringify(store))
+  try {
+    localStorage.setItem(KEY, JSON.stringify(store))
+  } catch {
+    // Storage is full: the readings matter more than the cropped icons.
+    const light = { ...store, factions: store.factions.map((row) => ({ ...row, logo: '' })) }
+    try {
+      localStorage.setItem(KEY, JSON.stringify(light))
+    } catch {
+      /* the scan stays on screen until the page closes */
+    }
+  }
 }
 
+/** Add a scan by capture time, so an older screenshot never replaces a newer reading. */
 export function recordFactionScan(
   store: FactionRepStore,
   scan: FactionRepScan,
@@ -263,41 +317,51 @@ export function recordFactionScan(
 ): FactionRepStore {
   const faction = normalizeFaction(scan.faction)
   const track = normalizeTrack(scan.track, scan.rank)
-  const nextScan: FactionRepScan = {
-    ...scan,
-    faction,
-    track,
-    progress: clampProgress(scan.progress),
-  }
   const key = recordKey(faction, track)
   const existing = store.factions.find((row) => recordKey(row.faction, row.track) === key)
-  const previousLogo =
+  const logo =
+    scan.logo ||
     existing?.logo ||
     store.factions.find((row) => factionKey(row.faction) === factionKey(faction))?.logo ||
     ''
-  const logo = nextScan.logo || previousLogo
-  if (logo) nextScan.logo = logo
-  if (!nextScan.nextRank) nextScan.nextRank = nextRepRank(track, nextScan.rank)
-  const history = [...(existing?.history ?? []), nextScan].slice(-HISTORY_LIMIT)
-  const record: FactionRepRecord = {
-    faction: faction || existing?.faction || '',
+  const nextScan: FactionRepScan = {
+    at: scan.at,
+    faction,
     track,
-    standing: nextScan.standing || existing?.standing || '',
-    rank: nextScan.rank || existing?.rank || '',
-    nextRank: nextScan.nextRank || nextRepRank(track, nextScan.rank || existing?.rank || ''),
-    progress: nextScan.progress,
-    updatedAt: nextScan.at,
-    history,
-    logo,
+    standing: scan.standing || existing?.standing || '',
+    rank: scan.rank || existing?.rank || '',
+    progress: clampProgress(scan.progress),
   }
-  const others = store.factions
+  const nextRank = nextRepRank(nextScan) || scan.nextRank
+  if (nextRank) nextScan.nextRank = nextRank
+  if (scan.screenshot) nextScan.screenshot = scan.screenshot
+  const others = (existing?.history ?? []).filter(
+    (item) => !nextScan.screenshot || item.screenshot !== nextScan.screenshot || item.at !== nextScan.at,
+  )
+  const history = tidyHistory([...others, nextScan])
+  const record: FactionRepRecord =
+    existing && existing.updatedAt > nextScan.at
+      ? { ...existing, history, logo }
+      : {
+          faction,
+          track,
+          standing: nextScan.standing,
+          rank: nextScan.rank,
+          nextRank: nextScan.nextRank,
+          progress: nextScan.progress,
+          updatedAt: nextScan.at,
+          history,
+          logo,
+        }
+  const rest = store.factions
     .filter((row) => recordKey(row.faction, row.track) !== key)
     .map((row) =>
       factionKey(row.faction) === factionKey(faction) && logo ? { ...row, logo } : row,
     )
   const next = {
-    factions: sortFactionReps([record, ...others], 'name'),
-    lastScanAt: nextScan.at,
+    factions: sortFactionReps([record, ...rest], 'name'),
+    lastScanAt: Date.now(),
+    lastFaction: faction,
     lastMessage: message,
     tracked: store.tracked ?? [],
   }
@@ -305,55 +369,52 @@ export function recordFactionScan(
   return next
 }
 
-export function previousScan(record: FactionRepRecord): FactionRepScan | null {
-  if (record.history.length < 2) return null
-  return record.history[record.history.length - 2] ?? null
-}
+type RankRef = Pick<FactionRepScan, 'faction' | 'track' | 'rank'>
+type RankReading = RankRef & Pick<FactionRepScan, 'progress'>
 
 export function formatRepProgress(progress: number): string {
   return `${Math.round(clampProgress(progress) * 100)}%`
 }
 
 /** 1-based place on the track ladder. Applicant and Trainee are rank 1. */
-export function repRankNumber(track: string, rank: string): number {
-  const key = rank.replace(/\s+/g, ' ').trim().toLowerCase()
-  if (!key) return 0
-  const index = ranksForTrack(track, rank).findIndex((name) => name.toLowerCase() === key)
-  return index >= 0 ? index + 1 : 0
+export function repRankNumber(row: RankRef): number {
+  return rankIndexOf(repLadder(row.track, row.faction, row.rank), row.rank) + 1
 }
 
-export function formatRepRank(track: string, rank: string): string {
-  const name = rank || 'Rank unread'
-  const number = repRankNumber(track, rank)
+export function formatRepRank(row: RankRef): string {
+  const name = row.rank || 'Rank unread'
+  const number = repRankNumber(row)
   return number ? `Rank ${number} · ${name}` : name
 }
 
 /** Next rank on this track, or empty when the current rank is the top. */
-export function nextRepRank(track: string, rank: string, hint = ''): string {
-  const key = rank.replace(/\s+/g, ' ').trim().toLowerCase()
-  if (!key) return ''
-  const ladder = ranksForTrack(track, hint || rank)
-  const index = ladder.findIndex((name) => name.toLowerCase() === key)
-  if (index < 0 || index >= ladder.length - 1) return ''
-  return ladder[index + 1]
+export function nextRepRank(row: RankRef): string {
+  const number = repRankNumber(row)
+  return number ? (repLadder(row.track, row.faction, row.rank)[number]?.name ?? '') : ''
 }
 
-export function formatRepNext(track: string, rank: string, progress: number, nextRank = ''): string {
-  const next = nextRank || nextRepRank(track, rank)
-  const pct = formatRepProgress(progress)
-  if (!next) return rank ? `${pct} · highest rank` : pct
-  return `${pct} to ${next}`
+/**
+ * Total reputation, worked out from the bar fill between two rank thresholds.
+ * Null when the rank is unread. The top rank has no bar to measure, so it
+ * returns the threshold itself.
+ */
+export function estimateRep(row: RankReading): number | null {
+  const ladder = repLadder(row.track, row.faction, row.rank)
+  const index = rankIndexOf(ladder, row.rank)
+  if (index < 0) return null
+  const next = ladder[index + 1]
+  if (!next) return ladder[index].at
+  return Math.round(ladder[index].at + clampProgress(row.progress) * (next.at - ladder[index].at))
 }
 
-/** Colour shifts from red through yellow to green as the rank and bar rise. */
-export function repProgressColor(track: string, rank: string, progress: number): string {
-  const steps = Math.max(1, ranksForTrack(track, rank).length)
-  const number = repRankNumber(track, rank)
-  const climbed = number > 0 ? number - 1 : 0
-  const t = Math.min(1, Math.max(0, (climbed + clampProgress(progress)) / steps))
-  const hue = Math.round(t * 120)
-  const light = Math.round(50 + t * 6)
-  return `hsl(${hue} 78% ${light}%)`
+export function formatRep(value: number): string {
+  return value.toLocaleString('en-US')
+}
+
+/** Red through yellow to green for a 0–1 position. */
+export function repScaleColor(position: number): string {
+  const t = clampProgress(position)
+  return `hsl(${Math.round(t * 125)} 74% ${Math.round(54 + t * 4)}%)`
 }
 
 export function factionStanding(tracks: FactionRepRecord[]): string {
@@ -364,16 +425,35 @@ export function factionLogo(tracks: FactionRepRecord[]): string {
   return tracks.find((row) => row.logo)?.logo ?? ''
 }
 
-export function describeRepDelta(
-  current: FactionRepRecord,
-  previous: FactionRepScan | null,
-): string {
-  if (!previous) return 'First scan'
+export type RepTrend = 'up' | 'down' | 'same'
+
+export interface RepChange {
+  trend: RepTrend
+  text: string
+}
+
+/** What changed between two scans of the same track. */
+export function describeRepChange(
+  current: FactionRepScan,
+  previous: FactionRepScan | undefined,
+): RepChange {
+  if (!previous) return { trend: 'same', text: 'First scan' }
+  const now = estimateRep(current)
+  const before = estimateRep(previous)
+  const rep = now === null || before === null ? 0 : now - before
+  const signed = rep ? `${rep > 0 ? '+' : '−'}${formatRep(Math.abs(rep))} rep` : ''
   if (previous.rank && current.rank && previous.rank !== current.rank) {
-    return `Ranked up from ${previous.rank}`
+    const up = repRankNumber(current) >= repRankNumber(previous)
+    const moved = `Ranked ${up ? 'up' : 'down'} from ${previous.rank}`
+    return { trend: up ? 'up' : 'down', text: signed ? `${moved}, ${signed}` : moved }
   }
   const delta = Math.round((current.progress - previous.progress) * 100)
-  if (delta > 0) return `+${delta}% since last scan`
-  if (delta < 0) return `${delta}% since last scan`
-  return 'No change since last scan'
+  if (delta) {
+    const percent = `${delta > 0 ? '+' : '−'}${Math.abs(delta)}%`
+    return { trend: delta > 0 ? 'up' : 'down', text: signed ? `${signed} (${percent})` : percent }
+  }
+  if (previous.standing && current.standing && previous.standing !== current.standing) {
+    return { trend: 'same', text: `Standing changed from ${previous.standing}` }
+  }
+  return { trend: 'same', text: 'No change' }
 }

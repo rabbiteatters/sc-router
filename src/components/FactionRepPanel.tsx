@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ranksForTrack } from '../lib/repOcr'
 import {
   factionDossierSrc,
   factionIconSrc,
@@ -9,26 +8,22 @@ import {
   repOrgKind,
 } from '../lib/repOrgs'
 import {
-  describeRepDelta,
   factionLogo,
   factionStanding,
-  formatRepNext,
   formatRepRank,
   isFactionTracked,
-  previousScan,
-  repProgressColor,
   sortFactionReps,
   type FactionRepRecord,
   type FactionRepSort,
   type FactionRepStore,
 } from '../lib/repStore'
+import { formatWhen } from '../lib/repTime'
+import { RankProgress } from './RankProgress'
+import { RepChangeList } from './RepChangeList'
 
 interface Props {
   store: FactionRepStore
-  busy: boolean
   status: string
-  onScanLatest: () => void
-  showScanButton?: boolean
   onToggleTrack: (faction: string) => void
 }
 
@@ -49,11 +44,6 @@ interface RepDossier {
   leadership: string
 }
 
-function formatWhen(at: number): string {
-  if (!at) return ''
-  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-}
-
 function factionInitials(name: string): string {
   const parts = name.split(/\s+/).filter(Boolean)
   return parts
@@ -69,7 +59,7 @@ function primaryTrack(tracks: FactionRepRecord[]): FactionRepRecord | undefined 
 function cardRank(group: FactionGroup): string {
   const row = primaryTrack(group.tracks)
   if (!row) return 'Rank unread'
-  const rank = formatRepRank(row.track, row.rank)
+  const rank = formatRepRank(row)
   if (group.tracks.length < 2) return rank
   return `${row.track || 'Reputation'} · ${rank}`
 }
@@ -140,35 +130,6 @@ function useDossier(faction: string): RepDossier | null {
   return loaded?.faction === faction ? loaded.dossier : null
 }
 
-function RankLadder({ row }: { row: FactionRepRecord }) {
-  const ranks = ranksForTrack(row.track, row.rank)
-  const current = ranks.findIndex((rank) => rank.toLowerCase() === row.rank.trim().toLowerCase())
-  const color = repProgressColor(row.track, row.rank, row.progress)
-  return (
-    <ol className="faction-rep-ladder">
-      {ranks.map((rank, index) => {
-        const reached = current >= 0 && index < current
-        const active = index === current
-        const fill = active ? Math.round(row.progress * 100) : reached ? 100 : 0
-        return (
-          <li
-            key={rank}
-            className={`faction-rep-rank${active ? ' is-current' : ''}${reached ? ' is-reached' : ''}`}
-          >
-            <span className="faction-rep-rank-stars" aria-hidden>
-              Rank {index + 1}
-            </span>
-            <span className="faction-rep-rank-bar" aria-hidden>
-              <i style={{ width: `${fill}%`, background: active || reached ? color : undefined }} />
-            </span>
-            <span className="faction-rep-rank-name">{rank}</span>
-          </li>
-        )
-      })}
-    </ol>
-  )
-}
-
 function TrackStar({
   faction,
   tracked,
@@ -212,6 +173,7 @@ function FactionDetail({
     ['Area', dossier?.area],
     ['Leadership', dossier?.leadership],
   ].filter((fact): fact is [string, string] => Boolean(fact[1]))
+  const updatedAt = Math.max(0, ...group.tracks.map((row) => row.updatedAt))
 
   return (
     <section className="faction-rep-group">
@@ -221,6 +183,11 @@ function FactionDetail({
           <h3>{group.faction}</h3>
           {group.standing ? <p className="faction-rep-standing">{group.standing}</p> : null}
           <FactionTags faction={group.faction} />
+          {updatedAt ? (
+            <p className="faction-rep-updated">
+              Last updated <time dateTime={new Date(updatedAt).toISOString()}>{formatWhen(updatedAt)}</time>
+            </p>
+          ) : null}
         </div>
         <TrackStar faction={group.faction} tracked={tracked} onToggle={onToggleTrack} />
       </header>
@@ -235,55 +202,23 @@ function FactionDetail({
           ))}
         </dl>
       ) : null}
-      {group.tracks.map((row) => {
-        const prev = previousScan(row)
-        const history = [...row.history].reverse().slice(0, 4)
-        const color = repProgressColor(row.track, row.rank, row.progress)
-        const nextLabel = formatRepNext(row.track, row.rank, row.progress, row.nextRank)
-        return (
-          <section key={`${row.faction}|${row.track}`} className="faction-rep-track">
-            <div className="faction-rep-row">
-              <strong>{row.track || 'Reputation'}</strong>
-              <span>{formatRepRank(row.track, row.rank)}</span>
-              <span className="faction-rep-pct" style={{ color }}>
-                {nextLabel}
-              </span>
-            </div>
-            <RankLadder row={row} />
-            <p className="faction-rep-delta">
-              {describeRepDelta(row, prev)}
-              {row.updatedAt ? ` · ${formatWhen(row.updatedAt)}` : ''}
-            </p>
-            {history.length > 1 ? (
-              <ol className="faction-rep-history">
-                {history.map((scan) => (
-                  <li key={`${scan.at}-${scan.track}-${scan.progress}`}>
-                    <span>{formatWhen(scan.at)}</span>
-                    <span>{formatRepRank(scan.track || row.track, scan.rank)}</span>
-                    <span
-                      style={{
-                        color: repProgressColor(scan.track || row.track, scan.rank, scan.progress),
-                      }}
-                    >
-                      {formatRepNext(scan.track || row.track, scan.rank, scan.progress, scan.nextRank)}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            ) : null}
-          </section>
-        )
-      })}
+      {group.tracks.map((row) => (
+        <section key={`${row.faction}|${row.track}`} className="faction-rep-track">
+          <div className="faction-rep-row">
+            <h4>{row.track || 'Reputation'}</h4>
+            <span>{formatRepRank(row)}</span>
+          </div>
+          <RankProgress key={row.rank} row={row} />
+          <RepChangeList row={row} />
+        </section>
+      ))}
     </section>
   )
 }
 
 export function FactionRepPanel({
   store,
-  busy,
   status,
-  onScanLatest,
-  showScanButton = true,
   onToggleTrack,
 }: Props) {
   const [sort, setSort] = useState<FactionRepSort>('name')
@@ -310,8 +245,7 @@ export function FactionRepPanel({
 
   if (store.lastScanAt !== seenScanAt) {
     setSeenScanAt(store.lastScanAt)
-    const latest = store.factions.find((row) => row.updatedAt === store.lastScanAt)
-    if (latest) setSelected(latest.faction)
+    if (store.lastFaction) setSelected(store.lastFaction)
   }
 
   const viewAll = selected === VIEW_ALL
@@ -337,19 +271,9 @@ export function FactionRepPanel({
               onChange={(event) => setSort(event.target.value as FactionRepSort)}
             >
               <option value="name">Name</option>
-              <option value="recent">Recently scanned</option>
+              <option value="recent">Recently updated</option>
             </select>
           </label>
-          {showScanButton ? (
-            <button
-              type="button"
-              className="ghost"
-              disabled={busy}
-              onClick={onScanLatest}
-            >
-              {busy ? 'Scanning…' : 'Scan latest'}
-            </button>
-          ) : null}
         </div>
       </div>
       <p className="hint tight">
