@@ -3,7 +3,6 @@ import { FactionRepPanel } from './components/FactionRepPanel'
 import {
   fetchLatestScreenshot,
   fetchScreenshotFile,
-  fetchScreenshotStatus,
   watchGameScreenshots,
 } from './lib/gameScreenshots'
 import { loadStoredLanguagePack, setLanguagePack } from './lib/languagePack'
@@ -32,7 +31,6 @@ export function ReputationApp() {
   const [store, setStore] = useState<FactionRepStore>(() =>
     loadFactionReps(canonicalFactionName),
   )
-  const [watching, setWatching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [dragOver, setDragOver] = useState(false)
@@ -159,9 +157,6 @@ export function ReputationApp() {
   })
 
   useEffect(() => {
-    void fetchScreenshotStatus().then((next) => {
-      setWatching(Boolean(next?.watching))
-    })
     const stop = watchGameScreenshots((event) => {
       void fetchScreenshotFile(event)
         .then((file) => enqueueFilesRef.current([file], 'print'))
@@ -195,74 +190,66 @@ export function ReputationApp() {
   return (
     <div className="rep-app">
       <div className="atmosphere" aria-hidden />
-      <header className="rep-topbar">
+      <header
+        className={`rep-topbar${dragOver ? ' is-over' : ''}`}
+        onDragEnter={(event) => {
+          event.preventDefault()
+          setDragOver(true)
+        }}
+        onDragOver={(event) => {
+          event.preventDefault()
+          setDragOver(true)
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(event) => {
+          event.preventDefault()
+          setDragOver(false)
+          enqueueFiles(imageFiles([...event.dataTransfer.files]), 'upload')
+        }}
+      >
         <div>
           <p className="brand">SC Faction Reputation</p>
           <p className="tagline">
             Reputation & Career scans · Print Screen, Scan latest, drop, paste, or choose several images
           </p>
         </div>
-        <div
-          className={`rep-scan${dragOver ? ' is-over' : ''}`}
-          onDragEnter={(event) => {
-            event.preventDefault()
-            setDragOver(true)
-          }}
-          onDragOver={(event) => {
-            event.preventDefault()
-            setDragOver(true)
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(event) => {
-            event.preventDefault()
-            setDragOver(false)
-            enqueueFiles(imageFiles([...event.dataTransfer.files]), 'upload')
-          }}
-        >
-          <div className="rep-scan-actions">
-            <button
-              type="button"
-              className="ghost"
-              disabled={busy}
-              onClick={() => void scanLatestScreenshot()}
-            >
-              {busy ? 'Scanning…' : 'Scan latest'}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              disabled={busy}
-              onClick={() => fileRef.current?.click()}
-            >
-              Scan screenshot
-            </button>
-          </div>
-          <p className="hint tight">
-            {watching
-              ? 'Open Reputation & Career, then press Print Screen. Drop, paste, or choose several Rep screenshots here too.'
-              : 'Print Screen scanning needs the local app. You can still drop, paste, or choose several Rep screenshots.'}
-          </p>
-          {status ? <p className="faction-rep-status">{status}</p> : null}
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            multiple
-            hidden
-            onChange={(event) => {
-              const files = imageFiles([...(event.target.files ?? [])])
-              event.target.value = ''
-              enqueueFiles(files, 'upload')
-            }}
-          />
+        <div className="rep-scan-actions">
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() => void scanLatestScreenshot()}
+          >
+            {busy ? 'Scanning…' : 'Scan latest'}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() => fileRef.current?.click()}
+          >
+            Scan screenshot
+          </button>
         </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            const files = imageFiles([...(event.target.files ?? [])])
+            event.target.value = ''
+            enqueueFiles(files, 'upload')
+          }}
+        />
       </header>
 
       <main className="rep-shell">
         <FactionRepPanel
           store={store}
           busy={busy}
-          status=""
+          status={status}
           onScanLatest={() => void scanLatestScreenshot()}
           showScanButton={false}
           onToggleTrack={(faction) => setStore((prev) => toggleFactionTrack(prev, faction))}

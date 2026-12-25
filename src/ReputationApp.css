@@ -130,30 +130,19 @@ button.ghost:disabled {
   cursor: not-allowed;
 }
 
-.rep-scan {
-  min-width: min(100%, 28rem);
-  padding: 0.55rem 0.7rem 0.45rem;
-  border: 1px solid rgba(148, 176, 196, 0.16);
-  border-radius: 10px;
-  background: rgba(10, 16, 22, 0.28);
-}
-
-.rep-scan.is-over,
-.rep-drop.is-over {
-  border-color: rgba(72, 180, 110, 0.7);
-  box-shadow: 0 0 0 1px rgba(72, 180, 110, 0.35);
+.rep-topbar.is-over .rep-scan-actions {
+  outline: 1px solid rgba(72, 180, 110, 0.7);
+  outline-offset: 4px;
+  border-radius: 4px;
 }
 
 .rep-scan-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: center;
   gap: 0.45rem;
-}
-
-.rep-scan .hint.tight,
-.rep-scan .faction-rep-status {
-  margin-bottom: 0;
+  margin-left: auto;
 }
 
 .faction-rep-status {
