@@ -16,6 +16,7 @@ import {
 import {
   loadFactionReps,
   recordFactionScan,
+  saveFactionReps,
   toggleFactionTrack,
   type FactionRepStore,
 } from './lib/repStore'
@@ -28,9 +29,11 @@ function imageFiles(files: Array<File | Blob | null | undefined>): File[] {
 }
 
 export function ReputationApp() {
-  const [store, setStore] = useState<FactionRepStore>(() =>
-    loadFactionReps(canonicalFactionName),
-  )
+  const [store, setStore] = useState<FactionRepStore>(() => {
+    const loaded = loadFactionReps(canonicalFactionName)
+    saveFactionReps(loaded)
+    return loaded
+  })
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [dragOver, setDragOver] = useState(false)
@@ -49,10 +52,10 @@ export function ReputationApp() {
     const reading = await readFactionRepImage(file, (progress) => {
       setStatus(batchLabel ? `${batchLabel} · ${progress.status}` : progress.status)
     })
-    if (!reading.isRepPage || !reading.faction) {
+    const faction = canonicalFactionName(reading.faction)
+    if (!reading.isRepPage || !faction) {
       return 'Could not read faction reputation from that screenshot'
     }
-    const faction = canonicalFactionName(reading.faction) || reading.faction
     const summary = summarizeRepReading({ ...reading, faction })
     const logo = await cropFactionLogo(file)
     setStore((prev) =>

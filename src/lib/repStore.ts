@@ -54,7 +54,7 @@ function readTracked(
   const seen = new Set<string>()
   const tracked: string[] = []
   for (const item of value) {
-    const faction = normalizeFaction(canonicalize(String(item ?? '')) || String(item ?? ''))
+    const faction = normalizeFaction(canonicalize(String(item ?? '')))
     const key = factionKey(faction)
     if (!faction || seen.has(key)) continue
     seen.add(key)
@@ -175,9 +175,7 @@ export function loadFactionReps(
     const loaded = Array.isArray(parsed.factions) ? parsed.factions : []
     const split: FactionRepRecord[] = []
     for (const row of loaded) {
-      const faction = normalizeFaction(
-        canonicalize(String(row?.faction ?? '')) || String(row?.faction ?? ''),
-      )
+      const faction = normalizeFaction(canonicalize(String(row?.faction ?? '')))
       if (!faction) continue
       const history = Array.isArray(row.history)
         ? row.history

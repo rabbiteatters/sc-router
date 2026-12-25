@@ -38,29 +38,66 @@ const STANDING_CROP = { x: 0.36, y: 0.215, w: 0.18, h: 0.035 }
 const TRACK_CROP = { x: 0.34, y: 0.245, w: 0.32, h: 0.06 }
 const RANK_CROP = { x: 0.33, y: 0.2, w: 0.56, h: 0.56 }
 const KNOWN_FACTIONS = [
+  'Academy of Science',
+  'Aciedo Communications',
   'Adagio Holdings',
+  'Ambassador Flights',
+  'ArcCorp',
   'Bit Zeros',
+  'BlacJac',
   'Bounty Hunters Guild',
   'Citizens For Prosperity',
+  'Civilian Defense Force',
+  'Clovus Darneely',
+  'Cornerstone Developments',
   'Covalex',
   'Covalex Independent Contractors',
+  'Crusader Industries',
+  'Crusader Security',
   'Dead Saints',
+  'Dusters',
   'Eckhart Security',
   'FTL Courier',
   'Foxwell Enforcement',
+  'GuideStar Taxi',
   'Headhunters',
+  'Highpoint Wilderness Specialists',
   'Hockrow Agency',
-  'Intersec Defense Solutions',
+  'Hurston Dynamics',
+  'Hurston Security',
+  'Imperial Sports Federation',
+  'InterSec Defense Solutions',
   'Interstellar Transport Guild',
+  'Klescher Rehabilitation Facilities',
   'Ling Family Hauling',
   'Mercenary Guild',
+  'microTech',
+  'MT Protection Services',
+  'Nine Tails',
   'Northrock Service Group',
+  "People's Alliance",
+  'Rayari Incorporated',
   'Recco Battaglia',
   'Red Wind Linehaul',
   'Rough & Ready',
+  'Ruto',
+  'Shattered Blade',
   'Shubin Interstellar',
+  'Sidekick Shuttles',
+  'Silver Leaf Society',
+  'Tar Pits',
+  'Tecia "Twitch" Pacheco',
+  'The Council',
+  'UEE Advocacy',
+  'UEE Navy',
+  'Unified Distribution Management',
+  'United Resource Workers',
   'United Wayfarers Club',
   'Vaughn',
+  'Wallace Klim',
+  'Wikelo Emporium',
+  'Wildstar Racing',
+  'XenoThreat',
 ]
 
 const STANDING_WORDS = [
@@ -382,27 +419,53 @@ function factionKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
+function factionCatalog(): string[] {
+  return [...new Set([...KNOWN_FACTIONS, ...listScmdbGivers()])]
+}
+
+function editDistance(left: string, right: string): number {
+  const rows = left.length + 1
+  const cols = right.length + 1
+  const grid = Array.from({ length: rows }, () => Array<number>(cols).fill(0))
+  for (let i = 0; i < rows; i++) grid[i][0] = i
+  for (let j = 0; j < cols; j++) grid[0][j] = j
+  for (let i = 1; i < rows; i++) {
+    for (let j = 1; j < cols; j++) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1
+      grid[i][j] = Math.min(grid[i - 1][j] + 1, grid[i][j - 1] + 1, grid[i - 1][j - 1] + cost)
+    }
+  }
+  return grid[left.length][right.length]
+}
+
+function factionMatchScore(key: string, knownKey: string): number {
+  if (!key || !knownKey) return 0
+  if (key === knownKey) return 1000 + knownKey.length
+  const shorter = Math.min(key.length, knownKey.length)
+  const longer = Math.max(key.length, knownKey.length)
+  if (shorter >= 8 && (knownKey.startsWith(key) || key.startsWith(knownKey))) return 500 + shorter
+  if (shorter < 6) return 0
+  const distance = editDistance(key, knownKey)
+  if (distance > Math.max(1, Math.floor(longer * 0.22))) return 0
+  return 200 + longer - distance
+}
+
+/** Known faction name for an OCR line. Empty when the text is not a faction. */
 export function canonicalFactionName(name: string): string {
   const raw = titleCaseName(cleanLine(name))
   const key = factionKey(raw)
   if (!key) return ''
   if (key === 'adagicholdings') return 'Adagio Holdings'
-  const catalog = [...new Set([...KNOWN_FACTIONS, ...listScmdbGivers()])]
   let best = ''
   let bestScore = 0
-  for (const known of catalog) {
-    const knownKey = factionKey(known)
-    if (!knownKey) continue
-    if (knownKey === key) return known
-    if (knownKey.startsWith(key) || key.startsWith(knownKey)) {
-      const score = Math.min(knownKey.length, key.length)
-      if (score > bestScore) {
-        best = known
-        bestScore = score
-      }
+  for (const known of factionCatalog()) {
+    const score = factionMatchScore(key, factionKey(known))
+    if (score > bestScore) {
+      best = known
+      bestScore = score
     }
   }
-  return bestScore >= 8 ? best : raw
+  return best
 }
 
 function parseFactionName(text: string): string {
@@ -411,8 +474,22 @@ function parseFactionName(text: string): string {
     .map(cleanLine)
     .filter((line) => line.length >= 3)
   const skip = /^(career|dossier|standing|search|neutral|friendly|rep)$/i
-  const named = lines.find((line) => !skip.test(line) && /[A-Za-z]{3,}/.test(line))
-  return named ? canonicalFactionName(named) : ''
+  for (const line of lines) {
+    if (skip.test(line) || !/[A-Za-z]{3,}/.test(line)) continue
+    const named = canonicalFactionName(line)
+    if (named) return named
+  }
+  const hay = factionKey(text)
+  let best = ''
+  let bestLen = 0
+  for (const known of factionCatalog()) {
+    const knownKey = factionKey(known)
+    if (knownKey.length >= 8 && hay.includes(knownKey) && knownKey.length > bestLen) {
+      best = known
+      bestLen = knownKey.length
+    }
+  }
+  return best
 }
 
 function parseStanding(text: string): string {
@@ -785,8 +862,7 @@ export async function readFactionRepImage(
       parseCourierRank(rankText) ||
       ''
     const nextRank = rankIndex >= 0 ? (ladder[rankIndex + 1] ?? '') : ''
-    const faction =
-      canonicalFactionName(parseFactionName(factionText) || parseFactionName(headerText))
+    const faction = parseFactionName(factionText) || parseFactionName(headerText)
     const standing =
       parseStanding(standingText) || parseStanding(headerText) || parseStanding(factionText)
     const isRepPage =
