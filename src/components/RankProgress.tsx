@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
+import { useId, useState, type CSSProperties } from 'react'
 import { rankIndexOf, repLadder } from '../lib/repRanks'
 import {
   estimateRep,
@@ -13,19 +13,11 @@ export function RankProgress({ row }: { row: FactionRepRecord }) {
   const ranks = repLadder(row.track, row.faction, row.rank)
   const current = rankIndexOf(ranks, row.rank)
   const [open, setOpen] = useState(current)
-  const lineRef = useRef<HTMLOListElement>(null)
   const panelId = useId()
-
-  // On a narrow screen the line scrolls sideways, so start at the current rank.
-  useEffect(() => {
-    const line = lineRef.current
-    const item = line?.children[current] as HTMLElement | undefined
-    if (line && item) line.scrollLeft = item.offsetLeft - (line.clientWidth - item.offsetWidth) / 2
-  }, [current])
 
   return (
     <div className="rep-rank">
-      <ol ref={lineRef} className="rep-line">
+      <ol className="rep-line">
         {ranks.map((rank, index) => {
           const active = index === current
           const reached = index < current
@@ -44,10 +36,12 @@ export function RankProgress({ row }: { row: FactionRepRecord }) {
                 aria-controls={panelId}
                 onClick={() => setOpen(index === open ? -1 : index)}
               >
-                <span className="rep-line-bar" aria-hidden>
-                  <i style={{ width: `${fill * 100}%` }} />
+                <span className="rep-line-step">
+                  <span className="rep-line-arrow">
+                    <i style={{ width: `${fill * 100}%` }} />
+                    <span className="rep-line-number">{index + 1}</span>
+                  </span>
                 </span>
-                <span className="rep-line-number">{index + 1}</span>
                 <span className="rep-line-name">{rank.name}</span>
               </button>
             </li>
